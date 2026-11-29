@@ -1585,10 +1585,12 @@ test('SuperAdmin can create a PER_MEMBER plan, assign to canteen with 100 active
   const cu = await mount(createElement(M.ContactUs));
   await tick(10);
   const cuText = cu.host.textContent || '';
-  assert.match(cuText, /Per Member Standard \(Per Member\)/);
-  assert.match(cuText, /Active Members125/);
+  assert.match(cuText, /Member plan/);
   assert.match(cuText, /₹2,500\.00 \/ month/);
-  assert.match(cuText, /₹20\.00 × 125 active members/);
+  assert.doesNotMatch(cuText, /Per Member Standard \(Per Member\)/);
+  assert.doesNotMatch(cuText, /Active Members/);
+  assert.doesNotMatch(cuText, /₹20\.00 × 125 active members/);
+  assert.doesNotMatch(cuText, /\/ member ×/);
 });
 
 test('Member Home redesign: calm header, cutoff countdown, order-for day only, View/Cancel, Bill Pay now, Menu/Specials, Notices, inline InstallPrompt, Profile Logout', async () => {
