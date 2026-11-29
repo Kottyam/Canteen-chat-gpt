@@ -1853,17 +1853,16 @@ test('Login redesign (presentation only): labelled member mobile+password first,
   assert.equal(host.querySelector('#login-password')?.getAttribute('aria-label'), 'Password');
   assert.equal(host.querySelector('#login-user-id')?.getAttribute('placeholder'), 'Mobile Number');
   assert.equal(host.querySelector('#login-password')?.getAttribute('placeholder'), 'Password');
-  assert.match(host.textContent || '', /Canteen admin\?/);
-  assert.doesNotMatch(host.textContent || '', /Canteen admin\? Sign in with Google/);
+  assert.match(host.textContent || '', /Canteen Management Admin/);
+  assert.doesNotMatch(host.textContent || '', /Canteen admin\?/);
   assert.ok(byText(host, 'button', /Continue with Google/));
   assert.ok(byText(host, 'button', /^Sign in$/));
-  assert.ok(byText(host, 'button', /Sign in with Canteen ID/));
-  assert.equal(host.querySelector('label[for="login-canteen-id"]'), null);
-  assert.equal(host.querySelector('label[for="login-canteen-password"]'), null);
-  assert.equal(host.querySelector('#login-canteen-id')?.getAttribute('placeholder'), 'Canteen ID');
-  assert.equal(host.querySelector('#login-canteen-password')?.getAttribute('placeholder'), 'Password');
-  assert.equal(host.querySelector('#login-canteen-id')?.getAttribute('aria-label'), 'Canteen ID');
-  assert.ok((host.innerHTML).indexOf('Continue with Google') < (host.innerHTML).indexOf('login-canteen-id'));
+  // First screen: no Canteen ID fields, only a small link under Google
+  assert.equal(host.querySelector('#login-canteen-id'), null);
+  assert.equal(host.querySelector('#login-canteen-password'), null);
+  assert.equal(byText(host, 'button', /Sign in with Canteen ID/), undefined);
+  assert.ok(byText(host, 'button', /^Login with Canteen ID$/));
+  assert.ok((host.innerHTML).indexOf('Continue with Google') < (host.innerHTML).indexOf('Login with Canteen ID'));
   const card = host.querySelector('[data-testid="login-apk-card"]');
   assert.ok(card); assert.ok(card.querySelector('[data-testid="login-apk-download"]'));
   // Member form comes before the Google admin option
@@ -2003,6 +2002,7 @@ test('Login: Sign in with Canteen ID uses loginWithCanteenId and leaves member s
   await tick(5);
   assert.ok(byText(host, 'button', /^Sign in$/));
   assert.equal(host.querySelector('#login-user-id')?.getAttribute('placeholder'), 'Mobile Number');
+  await click(byText(host, 'button', /^Login with Canteen ID$/));
   await type(host.querySelector('#login-canteen-id'), 'kochi01');
   await type(host.querySelector('#login-canteen-password'), 'secretpass');
   await click(byText(host, 'button', /Sign in with Canteen ID/));
@@ -2074,4 +2074,89 @@ test('Admin Settings: Change password is shown only for Canteen-ID sessions', as
   assert.ok(canteen.host.querySelector('input[placeholder="Current password"]'));
   assert.ok(canteen.host.querySelector('input[placeholder="New password"]'));
   assert.ok(canteen.host.querySelector('input[placeholder="Confirm new password"]'));
+});
+
+test('Login: "Login with Canteen ID" opens a separate Canteen ID view; Back returns to member sign-in', async () => {
+  fakeDb.reset(); auth.user = null;
+  auth.canteenLoginCalls = [];
+  const { host } = await mount(createElement(M.Login));
+  await tick(5);
+  await click(byText(host, 'button', /^Login with Canteen ID$/));
+  assert.equal(host.querySelector('#login-user-id'), null);
+  assert.equal(byText(host, 'button', /Continue with Google/), undefined);
+  assert.match(host.textContent || '', /Canteen ID sign in/);
+  assert.equal(host.querySelector('label[for="login-canteen-id"]'), null);
+  assert.equal(host.querySelector('#login-canteen-id')?.getAttribute('placeholder'), 'Canteen ID');
+  assert.equal(host.querySelector('#login-canteen-password')?.getAttribute('placeholder'), 'Password');
+  assert.ok(byText(host, 'button', /Sign in with Canteen ID/));
+  await type(host.querySelector('#login-canteen-id'), 'abc01');
+  await click(byText(host, 'button', /Back to sign in/));
+  assert.ok(host.querySelector('#login-user-id'));
+  assert.ok(byText(host, 'button', /Continue with Google/));
+  assert.equal(host.querySelector('#login-canteen-id'), null);
+  assert.equal(auth.canteenLoginCalls.length, 0);
+  await click(byText(host, 'button', /^Login with Canteen ID$/));
+  assert.equal(host.querySelector('#login-canteen-id')?.value, '');
+});
+
+test('Super Admin: Create canteen with Canteen ID calls create_canteen with name, ID and password', async () => {
+  fakeDb.reset();
+  auth.user = { id: 'SA1', name: 'Super Admin', role: 'admin', adminRole: 'super_admin' };
+  fakeDb.db.canteens = [];
+  fakeDb.db.profiles = [];
+  fakeDb.rpcHandlers.super_admin_platform_stats = () => ({ data: { total_canteens: 0, active_canteens: 0 } });
+  const invokes: any[] = [];
+  fakeDb.functionHandlers['manage-canteen-login'] = (body: any) => {
+    invokes.push(body);
+    fakeDb.db.canteens.push({ id: 'new1', name: body.name, owner_id: 'placeholder-1', created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z', archived: false, login_id: String(body.login_id).toUpperCase(), login_user_id: 'login-1' });
+    return { data: { ok: true, canteen_id: 'new1', name: body.name, login_id: String(body.login_id).toUpperCase() } };
+  };
+  const { host } = await mount(createElement(M.SuperAdminDashboard));
+  await tick(8);
+  await click(byText(host, 'button', /^Canteens$/));
+  await tick(4);
+  assert.match(host.textContent || '', /Create canteen with Canteen ID/);
+  const create = byText(host, 'button', /^Create canteen$/);
+  assert.equal(create.disabled, true);
+  await type(host.querySelector('input[placeholder="Canteen name"]'), 'Sunrise Canteen');
+  await type(host.querySelector('input[placeholder="Canteen ID (e.g. SUNRISE01)"]'), 'sunrise01');
+  await type(host.querySelector('input[placeholder="Initial password (min 8 characters)"]'), 'startpass1');
+  await click(byText(host, 'button', /^Create canteen$/));
+  await tick(8);
+  assert.equal(invokes.length, 1);
+  assert.deepEqual(invokes[0], { action: 'create_canteen', name: 'Sunrise Canteen', login_id: 'SUNRISE01', password: 'startpass1' });
+  assert.match(host.textContent || '', /Sunrise Canteen created\. Canteen ID: SUNRISE01/);
+  assert.match(host.textContent || '', /ID SUNRISE01/); // Owner column fallback for ID-only canteen
+});
+
+test('Settings: ID-only canteen admin gets Data & Maintenance (history tools only); v373 add-on Canteen-ID admin does not; Staff never', async () => {
+  fakeDb.reset(); standard();
+  auth.perms = ['dashboard', 'payments', 'time_management', 'members'];
+  auth.user = { id: 'SUN01', identityId: 'login-1', name: 'Canteen admin', role: 'admin', adminRole: 'staff_admin', authProvider: 'canteen_id', canteenName: 'Sunrise', canteenId: 'new1' };
+  fakeDb.rpcHandlers.is_id_only_canteen_admin = () => ({ data: true });
+  const idOnly = await mount(createElement(M.AdminDashboard));
+  await tick(8);
+  await click(byText(idOnly.host.querySelector('main > nav'), 'button', /^Settings$/));
+  await tick(4);
+  assert.equal(byText(idOnly.host, 'button', /^Staff Actions$/), undefined);
+  const maint = byText(idOnly.host, 'button', /^Data & Maintenance$/);
+  assert.ok(maint);
+  await click(maint);
+  await tick(3);
+  assert.match(idOnly.host.textContent || '', /Delete Order History/);
+  assert.match(idOnly.host.textContent || '', /Delete Bill History/);
+  assert.doesNotMatch(idOnly.host.textContent || '', /Factory Reset/);
+  assert.doesNotMatch(idOnly.host.textContent || '', /Delete Canteen/i);
+  assert.doesNotMatch(idOnly.host.textContent || '', /Archive/i);
+  await act(async () => idOnly.root.unmount());
+
+  fakeDb.rpcHandlers.is_id_only_canteen_admin = () => ({ data: false });
+  auth.user = { id: 'KOCHI01', identityId: 'login-user-1', name: 'Canteen admin', role: 'admin', adminRole: 'staff_admin', authProvider: 'canteen_id', canteenName: 'Kochi', canteenId: 'can1' };
+  const addOn = await mount(createElement(M.AdminDashboard));
+  await tick(8);
+  await click(byText(addOn.host.querySelector('main > nav'), 'button', /^Settings$/));
+  await tick(4);
+  assert.equal(byText(addOn.host, 'button', /^Data & Maintenance$/), undefined);
+  assert.equal(byText(addOn.host, 'button', /^Staff Actions$/), undefined);
+  assert.ok(byText(addOn.host, 'button', /^Password$/));
 });

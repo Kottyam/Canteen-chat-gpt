@@ -30,3 +30,6 @@ export async function resetCanteenLoginPassword(canteenId: string, password: str
 export async function changeCanteenLoginPassword(currentPassword: string, newPassword: string) {
   return invoke({ action: 'change_password', current_password: currentPassword, new_password: newPassword });
 }
+export async function createCanteenWithLoginId(name: string, loginId: string, password: string) {
+  return invoke({ action: 'create_canteen', name, login_id: loginId, password });
+}
