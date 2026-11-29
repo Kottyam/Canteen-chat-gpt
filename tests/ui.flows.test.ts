@@ -2160,3 +2160,178 @@ test('Settings: ID-only canteen admin gets Data & Maintenance (history tools onl
   assert.equal(byText(addOn.host, 'button', /^Staff Actions$/), undefined);
   assert.ok(byText(addOn.host, 'button', /^Password$/));
 });
+
+test('Super Admin Canteens and Subscriptions: status tabs, counts, sort, expiry line; filter survives Details', async () => {
+  fakeDb.reset();
+  auth.user = { id: 'SA1', name: 'Super Admin', role: 'admin', adminRole: 'super_admin' };
+  fakeDb.rpcHandlers.super_admin_platform_stats = () => ({ data: { total_canteens: 7, active_canteens: 1 } });
+  fakeDb.db.canteens = [
+    { id: 'sun', name: 'Sunrise Canteen', owner_id: 'O1', created_at: '2026-11-29T12:00:00Z', updated_at: '2026-11-29T12:00:00Z', archived: false, login_id: 'SUNRISE01' },
+    { id: 'ayu', name: 'Ayurveda Ladies', owner_id: 'O2', created_at: '2026-11-28T00:00:00Z', updated_at: '2026-11-28T00:00:00Z', archived: false },
+    { id: 'har', name: 'Harbor Canteen', owner_id: 'O3', created_at: '2026-10-14T00:00:00Z', updated_at: '2026-10-14T00:00:00Z', archived: false },
+    { id: 'city', name: 'City Mess', owner_id: 'O4', created_at: '2026-09-02T00:00:00Z', updated_at: '2026-09-02T00:00:00Z', archived: false },
+    { id: 'kochi', name: 'Kochi', owner_id: 'O5', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', archived: false },
+    { id: 'lak', name: 'Lakshmi Mess', owner_id: 'O6', created_at: '2025-08-12T00:00:00Z', updated_at: '2025-08-12T00:00:00Z', archived: false },
+    { id: 'old', name: 'Old Town Canteen', owner_id: 'O7', created_at: '2025-06-03T00:00:00Z', updated_at: '2025-06-03T00:00:00Z', archived: true },
+  ];
+  const employees = (canteen: string, n: number, prefix: string) => Array.from({ length: n }, (_, i) => ({
+    id: `${prefix}${i}`, employee_code: `${prefix}${i}`, full_name: `${prefix} ${i}`, role: 'employee', status: 'active', canteen_id: canteen,
+  }));
+  fakeDb.db.profiles = [
+    { id: 'O2', employee_code: 'O2', full_name: 'Funu', role: 'admin', admin_role: 'owner', status: 'active', canteen_id: 'ayu' },
+    { id: 'O5', employee_code: 'O5', full_name: 'Amal', role: 'admin', admin_role: 'owner', status: 'active', canteen_id: 'kochi' },
+    { id: 'O6', employee_code: 'O6', full_name: 'Priya', role: 'admin', admin_role: 'owner', status: 'active', canteen_id: 'lak' },
+    { id: 'O7', employee_code: 'O7', full_name: 'Ravi', role: 'admin', admin_role: 'owner', status: 'active', canteen_id: 'old' },
+    ...employees('ayu', 2, 'A'),
+    ...employees('har', 18, 'H'),
+    ...employees('city', 9, 'C'),
+    ...employees('kochi', 5, 'K'),
+    ...employees('lak', 12, 'L'),
+    ...employees('old', 8, 'T'),
+  ];
+  fakeDb.db.canteen_subscriptions = [
+    { id: 's-ayu', canteen_id: 'ayu', plan_id: 'p1', status: 'trial', payment_status: 'pending', billing_cycle: 'monthly', trial_end: '2026-12-28', subscription_end: null },
+    { id: 's-har', canteen_id: 'har', plan_id: 'p1', status: 'payment_pending', payment_status: 'pending', billing_cycle: 'monthly', trial_end: null, subscription_end: null },
+    { id: 's-city', canteen_id: 'city', plan_id: 'p1', status: 'expired', payment_status: 'failed', billing_cycle: 'monthly', trial_end: null, subscription_end: '2026-10-31' },
+    { id: 's-kochi', canteen_id: 'kochi', plan_id: 'p1', status: 'active', payment_status: 'paid', billing_cycle: 'monthly', trial_end: null, subscription_end: '2026-12-31' },
+    { id: 's-lak', canteen_id: 'lak', plan_id: 'p1', status: 'suspended', payment_status: 'paid', billing_cycle: 'monthly', trial_end: null, subscription_end: '2026-10-15' },
+    { id: 's-old', canteen_id: 'old', plan_id: 'p1', status: 'active', payment_status: 'paid', billing_cycle: 'monthly', trial_end: null, subscription_end: '2026-11-30' },
+  ];
+  fakeDb.db.subscription_plans = [{ id: 'p1', name: 'Starter', pricing_model: 'FIXED_AMOUNT', billing_availability: 'monthly', currency: 'INR', monthly_price: 100, annual_price: 1000, active: true }];
+
+  const { host } = await mount(createElement(M.SuperAdminDashboard));
+  await tick(8);
+  await click(byText(host, 'button', /^Canteens$/));
+  await tick(4);
+
+  const names = () => [...host.querySelectorAll('table tbody tr')].map((tr: any) => tr.querySelector('td')?.textContent?.trim()).filter(Boolean);
+  assert.ok(host.querySelector('button[aria-label="All 7"]'));
+  assert.ok(host.querySelector('button[aria-label="Active 5"]'));
+  assert.ok(host.querySelector('button[aria-label="Suspended 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Archived 1"]'));
+  assert.match(host.textContent || '', /Create canteen with Canteen ID/);
+  const sortCanteens = host.querySelector('select[aria-label="Sort canteens"]') as HTMLSelectElement;
+  assert.ok(sortCanteens);
+  assert.equal(sortCanteens.value, 'latest');
+  assert.deepEqual(names(), ['Sunrise Canteen', 'Ayurveda Ladies', 'Harbor Canteen', 'City Mess', 'Kochi', 'Lakshmi Mess', 'Old Town Canteen']);
+
+  await click(host.querySelector('button[aria-label="Active 5"]'));
+  await tick(2);
+  assert.deepEqual(names(), ['Sunrise Canteen', 'Ayurveda Ladies', 'Harbor Canteen', 'City Mess', 'Kochi']);
+  assert.doesNotMatch(names().join('|'), /Lakshmi Mess|Old Town Canteen/);
+
+  await click(host.querySelector('button[aria-label="Suspended 1"]'));
+  await tick(2);
+  assert.deepEqual(names(), ['Lakshmi Mess']);
+  assert.match(host.textContent || '', /Create canteen with Canteen ID/);
+  await click(byText(host, 'button', /^Details$/));
+  await tick(4);
+  assert.match(host.textContent || '', /Lakshmi Mess/);
+  assert.match(host.textContent || '', /← Back to Canteens/);
+  await click(byText(host, 'button', /Back to Canteens/));
+  await tick(4);
+  assert.deepEqual(names(), ['Lakshmi Mess']);
+  assert.ok(host.querySelector('button[aria-label="Suspended 1"]'));
+
+  await click(host.querySelector('button[aria-label="Archived 1"]'));
+  await tick(2);
+  assert.deepEqual(names(), ['Old Town Canteen']);
+
+  await click(host.querySelector('button[aria-label="All 7"]'));
+  await tick(2);
+  const sortCanteensNow = () => host.querySelector('select[aria-label="Sort canteens"]') as HTMLSelectElement;
+  await act(async () => {
+    const el = sortCanteensNow();
+    el.value = 'name';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await tick(2);
+  assert.deepEqual(names(), ['Ayurveda Ladies', 'City Mess', 'Harbor Canteen', 'Kochi', 'Lakshmi Mess', 'Old Town Canteen', 'Sunrise Canteen']);
+
+  await act(async () => {
+    const el = sortCanteensNow();
+    el.value = 'members';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await tick(2);
+  assert.deepEqual(names(), ['Harbor Canteen', 'Lakshmi Mess', 'City Mess', 'Old Town Canteen', 'Kochi', 'Ayurveda Ladies', 'Sunrise Canteen']);
+
+  await act(async () => {
+    const el = sortCanteensNow();
+    el.value = 'oldest';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await tick(2);
+  assert.deepEqual(names(), ['Old Town Canteen', 'Lakshmi Mess', 'Kochi', 'City Mess', 'Harbor Canteen', 'Ayurveda Ladies', 'Sunrise Canteen']);
+
+  // Columns must stay in the existing (unfixed) order: Status header still precedes Payment Status.
+  const heads = [...host.querySelectorAll('table thead th')].map((th: any) => th.textContent.trim());
+  assert.deepEqual(heads, ['Canteen', 'Owner', 'Active Members', 'Plan', 'Member Range', 'Status', 'Payment Status', 'Expiry', 'Action']);
+
+  await click(byText(host, 'button', /^Subscriptions$/));
+  await tick(4);
+  assert.ok(host.querySelector('button[aria-label="All 7"]'));
+  assert.ok(host.querySelector('button[aria-label="Not assigned 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Trial 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Active 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Payment pending 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Expired 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Suspended 1"]'));
+  assert.ok(host.querySelector('button[aria-label="Archived 1"]'));
+  const sortSubs = host.querySelector('select[aria-label="Sort subscriptions"]') as HTMLSelectElement;
+  assert.ok(sortSubs);
+  assert.equal(sortSubs.value, 'latest');
+  const subNames = () => [...host.querySelectorAll('section .rounded-2xl b')].map((b: any) => b.textContent.trim());
+  assert.deepEqual(subNames(), ['Sunrise Canteen', 'Ayurveda Ladies', 'Harbor Canteen', 'City Mess', 'Kochi', 'Lakshmi Mess', 'Old Town Canteen']);
+  assert.match(host.textContent || '', /Expiry: /);
+  assert.match(host.textContent || '', /NOT ACTIVATED/);
+  assert.match(host.textContent || '', /ARCHIVED/);
+
+  await click(host.querySelector('button[aria-label="Not assigned 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Sunrise Canteen']);
+  assert.match(host.textContent || '', /NOT ACTIVATED/);
+
+  await click(host.querySelector('button[aria-label="Trial 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Ayurveda Ladies']);
+  assert.match(host.textContent || '', /TRIAL/);
+
+  await click(host.querySelector('button[aria-label="Active 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Kochi']);
+  assert.doesNotMatch(host.textContent || '', /Old Town Canteen/);
+
+  await click(host.querySelector('button[aria-label="Payment pending 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Harbor Canteen']);
+
+  await click(host.querySelector('button[aria-label="Expired 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['City Mess']);
+
+  await click(host.querySelector('button[aria-label="Suspended 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Lakshmi Mess']);
+
+  await click(host.querySelector('button[aria-label="Archived 1"]'));
+  await tick(2);
+  assert.deepEqual(subNames(), ['Old Town Canteen']);
+  assert.match(host.textContent || '', /ARCHIVED/);
+  assert.doesNotMatch(host.querySelector('section .rounded-2xl')?.textContent || '', /\bACTIVE\b/);
+
+  await click(host.querySelector('button[aria-label="All 7"]'));
+  await tick(2);
+  await act(async () => {
+    sortSubs.value = 'expiry';
+    sortSubs.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await tick(2);
+  assert.deepEqual(subNames(), ['Lakshmi Mess', 'City Mess', 'Old Town Canteen', 'Ayurveda Ladies', 'Kochi', 'Harbor Canteen', 'Sunrise Canteen']);
+
+  const emptyClick = host.querySelector('button[aria-label="Not assigned 1"]');
+  await click(emptyClick);
+  await tick(2);
+  // After filtering to one canteen, empty-state text is absent
+  assert.doesNotMatch(host.textContent || '', /No canteens in this group/);
+});
