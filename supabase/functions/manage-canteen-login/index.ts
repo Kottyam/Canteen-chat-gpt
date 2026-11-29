@@ -9,6 +9,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 
 const LOGIN_EMAIL_DOMAIN = 'canteen.gocanteen.online'
+const PLACEHOLDER_OWNER_EMAIL_DOMAIN = 'placeholder.gocanteen.online'
 const ADMIN_PERMISSIONS = [
   'dashboard', 'members', 'orders', 'guest_orders', 'menu', 'daily_reports',
   'monthly_reports', 'revenue', 'expenses', 'bills', 'payments', 'time_management', 'holidays',
@@ -230,6 +231,111 @@ Deno.serve(async (req) => {
     const { error: updateError } = await admin.auth.admin.updateUserById(caller.id, { password: newPassword })
     if (updateError) return json({ error: safeAuthError(updateError, 'Could not update the password.') }, 400)
     return json({ ok: true })
+  }
+
+  if (action === 'create_canteen') {
+    // ID-only canteen (no Google account): Super Admin creates the canteen with a Canteen ID.
+    // owner_id is a dedicated placeholder auth user that can never sign in; the canteen admin
+    // signs in with the Canteen ID login user (same shape as set_login_id above).
+    const denied = requireSuperAdmin(); if (denied) return denied
+    const name = String(body?.name || '').trim()
+    const loginId = normalizeLoginId(body?.login_id)
+    const password = String(body?.password || '')
+    if (name.length < 1 || name.length > 120) return json({ error: 'Canteen name must be between 1 and 120 characters.' }, 400)
+    if (!isValidLoginId(loginId)) {
+      return json({ error: 'Canteen ID must be 3–16 letters or numbers, include a letter, and is not case-sensitive.' }, 400)
+    }
+    if (!validPassword(password)) return json({ error: 'Initial password must be at least 8 characters.' }, 400)
+
+    const { data: taken, error: takenError } = await admin.from('canteens').select('id').ilike('login_id', loginId).maybeSingle()
+    if (takenError) return json({ error: takenError.message }, 500)
+    if (taken) return json({ error: 'This Canteen ID is already in use.' }, 409)
+
+    let placeholderId = ''
+    let loginUserId = ''
+    let canteenId = ''
+    const rollback = async () => {
+      try {
+        if (canteenId) {
+          await admin.from('admin_permissions').delete().eq('canteen_id', canteenId)
+          if (loginUserId) await admin.from('profiles').delete().eq('id', loginUserId)
+          await admin.from('notifications').delete().eq('canteen_id', canteenId)
+          await admin.from('canteens').delete().eq('id', canteenId)
+        }
+        if (loginUserId) await admin.auth.admin.deleteUser(loginUserId)
+        if (placeholderId) await admin.auth.admin.deleteUser(placeholderId)
+      } catch { /* best effort */ }
+    }
+
+    try {
+      const placeholderPassword = `${crypto.randomUUID()}${crypto.randomUUID()}`
+      const { data: owner, error: ownerError } = await admin.auth.admin.createUser({
+        email: `canteen-owner-${crypto.randomUUID()}@${PLACEHOLDER_OWNER_EMAIL_DOMAIN}`,
+        password: placeholderPassword,
+        email_confirm: true,
+        ban_duration: '876000h',
+        app_metadata: { canteen_placeholder_owner: true },
+        user_metadata: { account_type: 'canteen_placeholder_owner', login_id: loginId },
+      })
+      if (ownerError || !owner.user) return json({ error: 'Could not create the canteen. Please try again.' }, 500)
+      placeholderId = owner.user.id
+
+      const { data: canteenRow, error: canteenError } = await admin.from('canteens')
+        .insert({ name, owner_id: placeholderId, member_login_mode: 'mobile' })
+        .select('id')
+        .single()
+      if (canteenError || !canteenRow) { await rollback(); return json({ error: canteenError?.message || 'Could not create the canteen.' }, 500) }
+      canteenId = canteenRow.id
+
+      const { data: created, error: createError } = await admin.auth.admin.createUser({
+        email: loginEmail(loginId),
+        password,
+        email_confirm: true,
+        app_metadata: { role: 'admin', canteen_login: true },
+        user_metadata: { login_id: loginId, canteen_id: canteenId, full_name: 'Canteen admin', account_type: 'canteen_login' },
+      })
+      if (createError || !created.user) {
+        await rollback()
+        return json({ error: safeAuthError(createError, 'Could not create the Canteen ID login.') }, 400)
+      }
+      loginUserId = created.user.id
+
+      const { error: profileError } = await admin.from('profiles').insert({
+        id: loginUserId,
+        employee_code: employeeCodeFor(loginUserId),
+        sr_number: null,
+        full_name: 'Canteen admin',
+        mobile_number: null,
+        role: 'admin',
+        admin_role: 'staff_admin',
+        status: 'active',
+        is_first_login: false,
+        canteen_id: canteenId,
+        onboarding_completed: true,
+      })
+      if (profileError) { await rollback(); return json({ error: profileError.message }, 500) }
+
+      const { error: permError } = await admin.from('admin_permissions').insert(
+        ADMIN_PERMISSIONS.map((permission) => ({
+          admin_id: loginUserId,
+          canteen_id: canteenId,
+          permission,
+          enabled: true,
+          created_by: caller.id,
+        })),
+      )
+      if (permError) { await rollback(); return json({ error: permError.message }, 500) }
+
+      const { error: updateError } = await admin.from('canteens')
+        .update({ login_id: loginId, login_user_id: loginUserId, updated_at: new Date().toISOString() })
+        .eq('id', canteenId)
+      if (updateError) { await rollback(); return json({ error: updateError.message }, 500) }
+
+      return json({ ok: true, canteen_id: canteenId, name, login_id: loginId })
+    } catch (error) {
+      await rollback()
+      return json({ error: error instanceof Error ? error.message : 'Could not create the canteen.' }, 500)
+    }
   }
 
   return json({ error: 'Unsupported action.' }, 400)

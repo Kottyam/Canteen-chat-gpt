@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../components/admin/AdminDashboard.tsx', im
 const body = source.match(/useEffect\(\(\)=>\{(const allowed:SettingsTab\[\]=\[\];.*?)\},\[settingsTab,/s)?.[1];
 assert.ok(body, 'find the real Settings tab reconciliation effect');
 const js = transformSync(body, { loader: 'ts' }).code;
-const reconcile = new Function('settingsTab', 'can', 'isOwner', 'setSettingsTab', 'showFoodArrangement', 'showCanteenPassword', js);
+const reconcile = new Function('settingsTab', 'can', 'isOwner', 'setSettingsTab', 'showFoodArrangement', 'showCanteenPassword', 'showIdOnlyMaintenance', js);
 function clickBilling(permissions: string[], owner = false, showFoodArrangement = true) {
   let selected = 'billing'; // same state transition as the Billing Mode button
   reconcile(selected, (p: string) => permissions.includes(p), owner, (next: string) => { selected = next; }, showFoodArrangement);
@@ -65,4 +65,17 @@ test('Canteen ID Password tab stays selected only when showCanteenPassword is tr
   selected = 'password';
   reconcile('password', (p: string) => p === 'payments', false, (next: string) => { selected = next; }, true, false);
   assert.equal(selected, 'payment');
+});
+
+test('ID-only canteen admin keeps Data & Maintenance; Staff stays Google-owner only; v373 add-on ID admin gets neither', () => {
+  const run = (start: string, owner: boolean, idOnly: boolean) => { let selected = start; reconcile(start, (p: string) => p === 'payments', owner, (next: string) => { selected = next; }, true, true, idOnly); return selected; };
+  assert.equal(run('maintenance', false, true), 'maintenance');
+  assert.equal(run('staff', false, true), 'payment');
+  assert.equal(run('maintenance', false, false), 'payment');
+  assert.equal(run('maintenance', true, false), 'maintenance');
+  assert.equal(run('staff', true, false), 'staff');
+  assert.match(source, /\{isOwner&&<button type="button" onClick=\{\(\)=>setSettingsTab\('staff'\)\}/);
+  assert.match(source, /settingsTab==='staff'&&isOwner&&<StaffAdminManagement\/>/);
+  assert.match(source, /<DeleteBillHistory\/>\{isOwner&&<><div className="rounded-lg border border-red-200 p-4"><h4 className="font-bold text-red-700">Factory Reset<\/h4>/);
+  assert.match(source, /Factory Reset<\/button><\/div><DeleteCanteen\/><\/>\}<\/>\}/);
 });
