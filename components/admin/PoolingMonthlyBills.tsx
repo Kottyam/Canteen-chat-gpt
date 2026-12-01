@@ -197,6 +197,9 @@ const PoolingMonthlyBills: React.FC = () => {
   // a published member shows the amount actually billed (saved snapshot), not the live recalculation
   const publishedTotal = (id: string): number | undefined => { const l = run?.pooling_bill_lines?.find((x: any) => x.employee_id === id); return l?.monthly_bill_id ? Number(l.total_paise) : undefined; };
   const sentFor = (id: string) => run?.pooling_bill_lines?.find((l: any) => l.employee_id === id)?.monthly_bill_id;
+  // Same rule publishAll uses for who would actually be published (skips already sent, ₹0, and specialPending).
+  const isEligibleUnpublished = (l: { memberId: string; totalPaise: number; specialPending?: boolean }) => !sentFor(l.memberId) && l.totalPaise > 0 && !l.specialPending;
+  const eligibleUnpublished = (result?.lines || []).filter(isEligibleUnpublished);
   const lock = async () => {
     if (!result || !window.confirm(`Save the ${label} pooling calculation? You can recalculate until bills are published.`)) return;
     setBusy('save');
@@ -219,7 +222,16 @@ const PoolingMonthlyBills: React.FC = () => {
     setPdfBusy(true);
     try {
       const asOf = result.periodEnd || `${year}-${String(month).padStart(2, '0')}-01`;
-      await poolingDraftPdfAdapter.download(buildPoolingDraftPdfModel(result, names, user?.canteenName || '', asOf));
+      const hasUnpublishedPendingSpecial = result.lines.some(l => !sentFor(l.memberId) && Boolean(l.specialPending))
+        || (result.pendingSharedSpecials || []).some(p => (p.memberIds || []).some(id => !sentFor(id)));
+      // Published PDF only when nothing eligible remains and no unpublished bill is still waiting on a shared special.
+      const usePublishedPdf = !result.lines.some(isEligibleUnpublished) && !hasUnpublishedPendingSpecial;
+      if (usePublishedPdf) {
+        const rowTotals = Object.fromEntries(result.lines.map(l => [l.memberId, publishedTotal(l.memberId) ?? l.totalPaise]));
+        await poolingDraftPdfAdapter.download(buildPoolingDraftPdfModel(result, names, user?.canteenName || '', asOf, { published: true, rowTotals }));
+      } else {
+        await poolingDraftPdfAdapter.download(buildPoolingDraftPdfModel(result, names, user?.canteenName || '', asOf));
+      }
     } catch (e: any) { setMessage(e?.message || 'Could not generate the PDF.'); }
     finally { setPdfBusy(false); }
   };
@@ -249,7 +261,7 @@ const PoolingMonthlyBills: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         <AsyncActionButton type="button" loading={busy === 'load'} loadingLabel="Calculating…" disabled={Boolean(busy)} onClick={() => void refresh()} className="rounded-lg border px-4 py-2.5 text-sm font-medium">Recalculate</AsyncActionButton>
         {run?.status !== 'published' && <AsyncActionButton type="button" loading={busy === 'save'} loadingLabel="Saving…" disabled={Boolean(busy)} onClick={() => void lock()} className="rounded-lg border border-primary-600 px-4 py-2.5 text-sm font-semibold text-primary-700">Save Calculation</AsyncActionButton>}
-        <AsyncActionButton type="button" loading={busy === 'publish'} loadingLabel="Publishing…" disabled={Boolean(busy) || !run || Boolean((result.pendingSharedSpecials || []).length)} onClick={() => void publishAll()} className="rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm">Publish Bills</AsyncActionButton>
+        {eligibleUnpublished.length > 0 && <AsyncActionButton type="button" loading={busy === 'publish'} loadingLabel="Publishing…" disabled={Boolean(busy) || !run || Boolean((result.pendingSharedSpecials || []).length)} onClick={() => void publishAll()} className="rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm">Publish eligible bills</AsyncActionButton>}
         <AsyncActionButton type="button" loading={pdfBusy} loadingLabel="Generating PDF…" disabled={!result || Boolean(busy) || pdfBusy} onClick={() => void downloadPdf()} className="rounded-lg border px-4 py-2.5 text-sm font-medium">Download PDF</AsyncActionButton>
       </div>
     </>}

@@ -17,25 +17,27 @@ export function messCutPdfLabel(applied: boolean, excludedDays: number, mode?: M
 }
 
 export interface DraftPdfRow { name: string; days: string; messCut: string; share: number; commonBill: number; special: number; adminAdded: number; total: number; specialPending?: boolean; specialDetails?: string[] }
-export interface DraftPdfModel { canteenName: string; month: string; asOf: string; title: string; subtitle: string; rows: DraftPdfRow[]; foodExpense: number; commonExpense: number; specialExpense: number; expenseTotal: number; billTotal: number; unallocated: number; pendingNotes: string[]; filename: string }
+export interface DraftPdfModel { canteenName: string; month: string; asOf: string; title: string; subtitle: string; rows: DraftPdfRow[]; foodExpense: number; commonExpense: number; specialExpense: number; expenseTotal: number; billTotal: number; unallocated: number; pendingNotes: string[]; filename: string; footer?: string }
 
-/** Pure: the exact values shown on screen for the draft. */
-export function buildPoolingDraftPdfModel(result: PoolingResult, names: Record<string, string>, canteenName: string, asOf: string): DraftPdfModel {
+/** Pure: the exact values shown on screen for the draft. Optional published flag is for the Previous Month PDF only; omit it to keep the draft unchanged. */
+export function buildPoolingDraftPdfModel(result: PoolingResult, names: Record<string, string>, canteenName: string, asOf: string, opts?: { published?: boolean; rowTotals?: Record<string, number> }): DraftPdfModel {
   const month = monthLabel(result.year, result.month);
   const summary = poolingExpenseSummaryPaise(result);
+  const published = Boolean(opts?.published);
   const rows = result.lines.map(l => ({
     name: names[l.memberId] || 'Member',
     days: `${l.attendedDays}/${l.windowDays}`,
     messCut: messCutPdfLabel(Boolean(l.messCutApplied), l.excludedDays, result.messCutMode),
     share: l.sharePaise, commonBill: l.allMembersSharePaise || 0,
     special: (l.specialMemberPaise || 0) + (l.specialGuestPaise || 0) + (l.sharedSpecialPaise || 0),
-    adminAdded: l.adminAddedPaise, total: l.totalPaise,
+    adminAdded: l.adminAddedPaise, total: opts?.rowTotals?.[l.memberId] ?? l.totalPaise,
     specialPending: Boolean(l.specialPending),
     specialDetails: (l.specialLines || []).map(s => `${s.label}: Rs.${(s.paise/100).toFixed(2)}`),
   }));
   return {
     canteenName: canteenName || 'GoCanteen', month, asOf,
-    title: 'POOLING BILL — DRAFT (NOT PUBLISHED)', subtitle: `${month} · Draft as of ${displayBusinessDate(asOf)}`,
+    title: published ? 'POOLING BILL — PUBLISHED' : 'POOLING BILL — DRAFT (NOT PUBLISHED)',
+    subtitle: published ? `${month} · Published` : `${month} · Draft as of ${displayBusinessDate(asOf)}`,
     rows,
     foodExpense: summary.foodPaise,
     commonExpense: summary.commonPaise,
@@ -43,7 +45,10 @@ export function buildPoolingDraftPdfModel(result: PoolingResult, names: Record<s
     expenseTotal: summary.totalPaise,
     billTotal: rows.reduce((s, r) => s + r.total, 0), unallocated: result.unallocatedPaise,
     pendingNotes: (result.pendingSharedSpecials || []).map(p => `amount pending: ${p.itemName} (${p.date})`),
-    filename: `GoCanteen-Pooling-Draft-${result.year}-${String(result.month).padStart(2, '0')}-asof-${asOf}.pdf`,
+    filename: published
+      ? `GoCanteen-Pooling-Published-${result.year}-${String(result.month).padStart(2, '0')}.pdf`
+      : `GoCanteen-Pooling-Draft-${result.year}-${String(result.month).padStart(2, '0')}-asof-${asOf}.pdf`,
+    footer: published ? 'Published.' : 'Draft — not published.',
   };
 }
 
@@ -111,7 +116,7 @@ export function renderPoolingDraftPdf(doc: any, m: DraftPdfModel, generatedAt: s
   });
   if (m.unallocated > 0) { doc.text(`Unallocated: ${rsPdf(m.unallocated)}`, M, y); y += 5; }
   for (const note of m.pendingNotes || []) { y += 5; if (y > BOTTOM) { doc.addPage(); y = header(); } doc.setTextColor(153, 27, 27); doc.text(note, M, y); doc.setTextColor(0, 0, 0); }
-  y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text('Draft — not published.', M, y);
+  y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.text(m.footer ?? 'Draft — not published.', M, y);
   return doc;
 }
 

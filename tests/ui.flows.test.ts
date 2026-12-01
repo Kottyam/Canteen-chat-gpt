@@ -1407,6 +1407,164 @@ test('Pooling draft PDF: Mess cut and money columns never overlap, including lon
   }
 });
 
+test('buildPoolingDraftPdfModel: draft stays unchanged without the flag; published flag sets title, subtitle, footer, filename, and row totals', () => {
+  const line = (id: string, total: number) => ({
+    memberId: id, windowDays: 30, attendedDays: 20, absentDays: 10, messCutApplied: false, excludedDays: 0,
+    chargeableDays: 20, dailySharePaise: 0, overheadSharePaise: 0, sharePaise: 10000, adminAddedPaise: 0,
+    allMembersSharePaise: 0, totalPaise: total,
+  });
+  const result: any = {
+    year: 2026, month: 11, periodStart: '2026-11-01', periodEnd: '2026-11-30',
+    messCutMinDays: 6, messCutMode: 'any', operatingDays: [], expenseTotalPaise: 20000,
+    allMembersExpensePaise: 0, allMembersUnallocatedPaise: 0, dailyExpensePaise: 0, overheadExpensePaise: 0,
+    allocatedPaise: 20000, unallocatedPaise: 0, lines: [line('mA', 10000), line('mB', 10000)],
+    warnings: [], issues: [], pendingSharedSpecials: [], sharedSpecialSummaries: [],
+  };
+  const names = { mA: 'Anu', mB: 'Biju' };
+  const draft = M.buildPoolingDraftPdfModel(result, names, 'Kochi', '2026-11-30');
+  assert.equal(draft.title, 'POOLING BILL — DRAFT (NOT PUBLISHED)');
+  assert.equal(draft.subtitle, `November 2026 · Draft as of ${M.displayBusinessDate('2026-11-30')}`);
+  assert.equal(draft.footer, 'Draft — not published.');
+  assert.equal(draft.filename, 'GoCanteen-Pooling-Draft-2026-11-asof-2026-11-30.pdf');
+  assert.deepEqual(draft.rows.map((r: any) => [r.name, r.total]), [['Anu', 10000], ['Biju', 10000]]);
+  assert.equal(draft.billTotal, 20000);
+
+  const published = M.buildPoolingDraftPdfModel(result, names, 'Kochi', '2026-11-30', {
+    published: true, rowTotals: { mA: 123456, mB: 80000 },
+  });
+  assert.equal(published.title, 'POOLING BILL — PUBLISHED');
+  assert.equal(published.subtitle, 'November 2026 · Published');
+  assert.equal(published.footer, 'Published.');
+  assert.equal(published.filename, 'GoCanteen-Pooling-Published-2026-11.pdf');
+  assert.doesNotMatch(published.filename, /Draft/i);
+  assert.doesNotMatch(published.subtitle, /Draft/i);
+  assert.deepEqual(published.rows.map((r: any) => [r.name, r.total]), [['Anu', 123456], ['Biju', 80000]]);
+  assert.equal(published.billTotal, 203456);
+
+  const texts: string[] = [];
+  const doc: any = { setTextColor() {}, setFont() {}, setFontSize() {}, setFillColor() {}, setDrawColor() {}, rect() {}, line() {}, addPage() {},
+    splitTextToSize: (s: string) => [s], text: (t: any) => { texts.push(...(Array.isArray(t) ? t : [t])); } };
+  M.renderPoolingDraftPdf(doc, published, 'now');
+  for (const s of ['POOLING BILL — PUBLISHED', 'November 2026 · Published', 'Published.', 'Rs.1234.56', 'Rs.800.00']) {
+    assert.ok(texts.includes(s), s);
+  }
+  assert.ok(!texts.includes('Draft — not published.'));
+  assert.ok(!texts.some((t: string) => /DRAFT/.test(t)));
+});
+
+test('Previous Month: Publish eligible bills is shown only when a bill can actually be published', async () => {
+  fakeDb.reset(); seedPoolingMonth({ orders: true }); asAdmin(); pooling();
+  const { year, month } = (() => { const d = new Date(); const m = d.getMonth(); return m === 0 ? { year: d.getFullYear() - 1, month: 12 } : { year: d.getFullYear(), month: m }; })();
+  fakeDb.db.pooling_bill_runs = [{ id: 'run1', status: 'draft', bill_year: year, bill_month: month, pooling_bill_lines: [] }];
+  const { host } = await mount(createElement(M.PoolingMonthlyBills)); await tick(10);
+  await click(byText(host, 'button', /^Previous Month$/)); await tick(10);
+  const publish = byText(host, 'button', /^Publish eligible bills$/);
+  assert.ok(publish, 'button shown when unpublished eligible bills exist');
+  assert.equal(publish.disabled, false);
+  assert.equal(byText(host, 'button', /^Publish Bills$/), undefined);
+  assert.ok(byText(host, 'button', /^Save Calculation$/));
+  await click(publish);
+  assert.deepEqual(rpcs('publish_pooling_bill').map((a: any) => a.p_employee_id).sort(), ['mA', 'mB']);
+});
+
+test('Previous Month: when every eligible bill is published, hide the publish button and export a published PDF with on-screen totals', async () => {
+  fakeDb.reset(); seedPoolingMonth({ orders: true }); asAdmin(); pooling();
+  const { year, month } = (() => { const d = new Date(); const m = d.getMonth(); return m === 0 ? { year: d.getFullYear() - 1, month: 12 } : { year: d.getFullYear(), month: m }; })();
+  fakeDb.db.pooling_bill_runs = [{
+    id: 'run1', status: 'published', bill_year: year, bill_month: month,
+    pooling_bill_lines: [
+      { employee_id: 'mA', total_paise: 123456, monthly_bill_id: 'b1' },
+      { employee_id: 'mB', total_paise: 80000, monthly_bill_id: 'b2' },
+    ],
+  }];
+  const got: any[] = []; const real = M.poolingDraftPdfAdapter.download; M.poolingDraftPdfAdapter.download = async (m: any) => { got.push(m); };
+  try {
+    const { host } = await mount(createElement(M.PoolingMonthlyBills)); await tick(10);
+    await click(byText(host, 'button', /^Previous Month$/)); await tick(10);
+    assert.match(host.textContent, /₹1234\.56Published/);
+    assert.match(host.textContent, /₹800\.00Published/);
+    assert.equal(byText(host, 'button', /^Publish eligible bills$/), undefined);
+    assert.equal(byText(host, 'button', /^Publish Bills$/), undefined);
+    assert.equal(byText(host, 'button', /^Save Calculation$/), undefined);
+    assert.ok(byText(host, 'button', /^Recalculate$/));
+    await click(byText(host, 'button', /^Download PDF$/));
+    assert.equal(got.length, 1);
+    const m = got[0];
+    assert.equal(m.title, 'POOLING BILL — PUBLISHED');
+    assert.equal(m.subtitle, `${m.month} · Published`);
+    assert.equal(m.footer, 'Published.');
+    assert.equal(m.filename, `GoCanteen-Pooling-Published-${year}-${String(month).padStart(2, '0')}.pdf`);
+    assert.doesNotMatch(m.filename, /Draft/i);
+    const byName = Object.fromEntries(m.rows.map((r: any) => [r.name, r.total]));
+    assert.equal(byName.Anu, 123456);
+    assert.equal(byName.Biju, 80000);
+    assert.equal(m.billTotal, 203456);
+    const texts: string[] = [];
+    const doc: any = { setTextColor() {}, setFont() {}, setFontSize() {}, setFillColor() {}, setDrawColor() {}, rect() {}, line() {}, addPage() {},
+      splitTextToSize: (s: string) => [s], text: (t: any) => { texts.push(...(Array.isArray(t) ? t : [t])); } };
+    M.renderPoolingDraftPdf(doc, m, 'now');
+    assert.ok(texts.includes('Published.'));
+    assert.ok(!texts.includes('Draft — not published.'));
+  } finally { M.poolingDraftPdfAdapter.download = real; }
+});
+
+test('Previous Month PDF stays a draft while any eligible bill is still unpublished', async () => {
+  fakeDb.reset(); seedPoolingMonth({ orders: true }); asAdmin(); pooling();
+  const { year, month } = (() => { const d = new Date(); const m = d.getMonth(); return m === 0 ? { year: d.getFullYear() - 1, month: 12 } : { year: d.getFullYear(), month: m }; })();
+  fakeDb.db.pooling_bill_runs = [{
+    id: 'run1', status: 'draft', bill_year: year, bill_month: month,
+    pooling_bill_lines: [{ employee_id: 'mA', total_paise: 123456, monthly_bill_id: 'b1' }],
+  }];
+  const got: any[] = []; const real = M.poolingDraftPdfAdapter.download; M.poolingDraftPdfAdapter.download = async (m: any) => { got.push(m); };
+  try {
+    const { host } = await mount(createElement(M.PoolingMonthlyBills)); await tick(10);
+    await click(byText(host, 'button', /^Previous Month$/)); await tick(10);
+    assert.ok(byText(host, 'button', /^Publish eligible bills$/));
+    await click(byText(host, 'button', /^Download PDF$/));
+    assert.equal(got.length, 1);
+    const m = got[0];
+    assert.equal(m.title, 'POOLING BILL — DRAFT (NOT PUBLISHED)');
+    assert.match(m.subtitle, /Draft as of/);
+    assert.equal(m.footer, 'Draft — not published.');
+    assert.match(m.filename, /^GoCanteen-Pooling-Draft-/);
+    const biju = m.rows.find((r: any) => r.name === 'Biju');
+    assert.ok(biju && biju.total > 0, 'unpublished eligible member keeps the live draft total');
+    const anu = m.rows.find((r: any) => r.name === 'Anu');
+    assert.ok(anu);
+    assert.notEqual(anu.total, 123456, 'draft PDF is unchanged and does not swap in published totals');
+  } finally { M.poolingDraftPdfAdapter.download = real; }
+});
+
+test('Previous Month PDF stays a draft when the only unpublished bills have a pending shared special', async () => {
+  fakeDb.reset(); seedPoolingMonth({ orders: true }); asAdmin(); pooling();
+  const { year, month } = (() => { const d = new Date(); const m = d.getMonth(); return m === 0 ? { year: d.getFullYear() - 1, month: 12 } : { year: d.getFullYear(), month: m }; })();
+  const day = (n: number) => `${year}-${String(month).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
+  fakeDb.db.orders.push({
+    id: 'prev-pending', employee_id: 'mA', ordered_for: day(10), status: 'active',
+    order_items: [{ item_source: 'employee', item_code: 'biryani', item_name: 'Biryani', quantity: 1, pooling_special: true, pooling_special_unit_paise: null, pooling_special_pricing_mode: 'shared' }],
+  });
+  fakeDb.db.pooling_bill_runs = [{
+    id: 'run1', status: 'draft', bill_year: year, bill_month: month,
+    pooling_bill_lines: [{ employee_id: 'mB', total_paise: 80000, monthly_bill_id: 'b2' }],
+  }];
+  const got: any[] = []; const real = M.poolingDraftPdfAdapter.download; M.poolingDraftPdfAdapter.download = async (m: any) => { got.push(m); };
+  try {
+    const { host } = await mount(createElement(M.PoolingMonthlyBills)); await tick(10);
+    await click(byText(host, 'button', /^Previous Month$/)); await tick(10);
+    assert.match(host.textContent, /amount pending/);
+    assert.equal(byText(host, 'button', /^Publish eligible bills$/), undefined, 'pending special is not eligible, so the button stays hidden');
+    assert.equal(byText(host, 'button', /^Publish Bills$/), undefined);
+    await click(byText(host, 'button', /^Download PDF$/));
+    assert.equal(got.length, 1);
+    const m = got[0];
+    assert.equal(m.title, 'POOLING BILL — DRAFT (NOT PUBLISHED)');
+    assert.match(m.subtitle, /Draft as of/);
+    assert.equal(m.footer, 'Draft — not published.');
+    assert.match(m.filename, /^GoCanteen-Pooling-Draft-/);
+    assert.doesNotMatch(m.title, /PUBLISHED$/);
+  } finally { M.poolingDraftPdfAdapter.download = real; }
+});
+
 test('member bill PDF is a stacked breakdown, not a Mess cut / Pool share table', () => {
   const src = readFileSync(new URL('../utils/memberBillPdf.ts', import.meta.url), 'utf8');
   assert.match(src, /Pool share:/);
