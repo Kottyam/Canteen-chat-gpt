@@ -222,8 +222,11 @@ const PoolingMonthlyBills: React.FC = () => {
     setPdfBusy(true);
     try {
       const asOf = result.periodEnd || `${year}-${String(month).padStart(2, '0')}-01`;
-      const allEligiblePublished = !result.lines.some(isEligibleUnpublished);
-      if (allEligiblePublished) {
+      const hasUnpublishedPendingSpecial = result.lines.some(l => !sentFor(l.memberId) && Boolean(l.specialPending))
+        || (result.pendingSharedSpecials || []).some(p => (p.memberIds || []).some(id => !sentFor(id)));
+      // Published PDF only when nothing eligible remains and no unpublished bill is still waiting on a shared special.
+      const usePublishedPdf = !result.lines.some(isEligibleUnpublished) && !hasUnpublishedPendingSpecial;
+      if (usePublishedPdf) {
         const rowTotals = Object.fromEntries(result.lines.map(l => [l.memberId, publishedTotal(l.memberId) ?? l.totalPaise]));
         await poolingDraftPdfAdapter.download(buildPoolingDraftPdfModel(result, names, user?.canteenName || '', asOf, { published: true, rowTotals }));
       } else {

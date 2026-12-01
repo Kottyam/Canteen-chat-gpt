@@ -1535,6 +1535,36 @@ test('Previous Month PDF stays a draft while any eligible bill is still unpublis
   } finally { M.poolingDraftPdfAdapter.download = real; }
 });
 
+test('Previous Month PDF stays a draft when the only unpublished bills have a pending shared special', async () => {
+  fakeDb.reset(); seedPoolingMonth({ orders: true }); asAdmin(); pooling();
+  const { year, month } = (() => { const d = new Date(); const m = d.getMonth(); return m === 0 ? { year: d.getFullYear() - 1, month: 12 } : { year: d.getFullYear(), month: m }; })();
+  const day = (n: number) => `${year}-${String(month).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
+  fakeDb.db.orders.push({
+    id: 'prev-pending', employee_id: 'mA', ordered_for: day(10), status: 'active',
+    order_items: [{ item_source: 'employee', item_code: 'biryani', item_name: 'Biryani', quantity: 1, pooling_special: true, pooling_special_unit_paise: null, pooling_special_pricing_mode: 'shared' }],
+  });
+  fakeDb.db.pooling_bill_runs = [{
+    id: 'run1', status: 'draft', bill_year: year, bill_month: month,
+    pooling_bill_lines: [{ employee_id: 'mB', total_paise: 80000, monthly_bill_id: 'b2' }],
+  }];
+  const got: any[] = []; const real = M.poolingDraftPdfAdapter.download; M.poolingDraftPdfAdapter.download = async (m: any) => { got.push(m); };
+  try {
+    const { host } = await mount(createElement(M.PoolingMonthlyBills)); await tick(10);
+    await click(byText(host, 'button', /^Previous Month$/)); await tick(10);
+    assert.match(host.textContent, /amount pending/);
+    assert.equal(byText(host, 'button', /^Publish eligible bills$/), undefined, 'pending special is not eligible, so the button stays hidden');
+    assert.equal(byText(host, 'button', /^Publish Bills$/), undefined);
+    await click(byText(host, 'button', /^Download PDF$/));
+    assert.equal(got.length, 1);
+    const m = got[0];
+    assert.equal(m.title, 'POOLING BILL — DRAFT (NOT PUBLISHED)');
+    assert.match(m.subtitle, /Draft as of/);
+    assert.equal(m.footer, 'Draft — not published.');
+    assert.match(m.filename, /^GoCanteen-Pooling-Draft-/);
+    assert.doesNotMatch(m.title, /PUBLISHED$/);
+  } finally { M.poolingDraftPdfAdapter.download = real; }
+});
+
 test('member bill PDF is a stacked breakdown, not a Mess cut / Pool share table', () => {
   const src = readFileSync(new URL('../utils/memberBillPdf.ts', import.meta.url), 'utf8');
   assert.match(src, /Pool share:/);
