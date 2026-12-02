@@ -5,6 +5,13 @@
 // tenant scoped.
 import { POOLING_ENGINE_VERSION, type PoolingInput, type PoolingMember, type SharedSpecialCost, type SharedSpecialOrder, monthStart, monthEnd, toPaise, istBusinessDate, expenseSplitModeOrDefault } from './poolingBilling.ts';
 
+/** Same label rule as utils/memberIdentity.ts historicalMemberName (copied: this file also runs in the Edge Function). */
+const DELETED_MEMBER_PREFIX = 'Deleted Member';
+const memberLabel = (name: string | null | undefined, status: string | null | undefined) => {
+  const n = name || '';
+  return status === 'deleted' ? `${DELETED_MEMBER_PREFIX} — ${n.replace(/^(?:Deleted Member\s*(?:—\s*|-)\s*)+/i, '').trim() || 'Unknown'}` : n;
+};
+
 export interface PoolingSource { canteenId: string; year: number; month: number; messCutMinDays: number; messCutMode?: import('./poolingBilling.ts').MessCutMode; /** running-month draft cutoff (inclusive) */ asOf?: string }
 
 async function q<T = any>(p: PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
@@ -96,7 +103,7 @@ export async function loadPoolingInput(db: any, src: PoolingSource): Promise<Poo
     sharedSpecialOrders,
     holidayDates: (holidays as any[]).map(h => String(h.holiday_date).slice(0, 10)),
     recurringWeekdays: ((holidaySettings as any[])[0]?.recurring_weekdays || []).map(Number),
-    memberNames: Object.fromEntries((profiles as any[]).map(p => [p.id, p.full_name || ''])),
+    memberNames: Object.fromEntries((profiles as any[]).map(p => [p.id, memberLabel(p.full_name, p.status)])),
   };
 }
 
