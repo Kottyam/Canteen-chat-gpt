@@ -15,7 +15,7 @@ interface Props{
 
 const money=(value:number)=>value.toFixed(2);
 
-const MemberOrderFinancialCard:React.FC<Props>=({order,orderFor,orderDate,adjustments,onViewOrder,canCancel=true})=>{const{pooling}=useBillingSettings();
+const MemberOrderFinancialCard:React.FC<Props>=({order,orderFor,orderDate,adjustments,onViewOrder,canCancel=true})=>{const{pooling,loaded}=useBillingSettings();const hideMemberQty=loaded&&pooling;
   const{menuItems}=useData();
   const financial=useMemo(()=>orderFinancialPresentation(order),[order]);
   const memberItems=useMemo(()=>Object.keys(order.items||{}).filter(code=>order.items?.[code]).map(code=>({
@@ -53,7 +53,7 @@ const MemberOrderFinancialCard:React.FC<Props>=({order,orderFor,orderDate,adjust
           {!pooling&&<span className="text-lg font-bold text-primary-900">₹{money(financial.grossMemberFood)}</span>}
         </div>
         <div className="mt-2 space-y-1 text-sm text-gray-600">
-          {memberItems.map(item=><div key={item.code} className="flex items-start justify-between gap-3"><span className="min-w-0 break-words">{item.name} × {item.qty}</span>{!pooling&&<span className="shrink-0 font-semibold">₹{money(item.total)}</span>}</div>)}
+          {memberItems.map(item=><div key={item.code} className="flex items-start justify-between gap-3"><span className="min-w-0 break-words">{hideMemberQty?item.name:`${item.name} × ${item.qty}`}</span>{!pooling&&<span className="shrink-0 font-semibold">₹{money(item.total)}</span>}</div>)}
         </div>
         <div className="mt-3 flex items-center justify-between gap-3 border-t pt-2 text-sm font-bold text-gray-800">
           {!pooling&&<><span>Member Food Total</span><span>₹{money(financial.grossMemberFood)}</span></>}

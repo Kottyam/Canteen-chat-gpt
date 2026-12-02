@@ -18,9 +18,11 @@ test('standard mode (default) still shows item prices and totals', () => {
   assert.match(s.menu, /Menu &amp; Prices/);
 });
 
-test('pooling mode hides food prices/totals but keeps items, quantities and Admin Added amounts', () => {
+test('pooling mode hides food prices/totals and member quantity, but keeps items, guest quantity and Admin Added amounts', () => {
   const p = render('pooling');
-  assert.match(p.card, /Lunch: Meals/); assert.match(p.card, /× 2/);
+  assert.match(p.card, /Lunch: Meals/);
+  assert.doesNotMatch(p.card, /Lunch: Meals × 2|× 2/);
+  assert.match(p.card, /Morning Tea × 1/); // guest quantity stays visible
   assert.doesNotMatch(p.card, /₹80\.00|₹8\.00|Member Total|Member Food Total|Guest Food Total/);
   assert.doesNotMatch(p.card, /₹0\.00/); // no misleading zero/free price
   assert.match(p.card, /₹15\.00/); // admin-added stays visible (real amount due)
