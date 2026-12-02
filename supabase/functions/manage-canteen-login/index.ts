@@ -370,5 +370,26 @@ Deno.serve(async (req) => {
     return json({ ok: true, canteen_id: canteenId, canteen_name: (result as any)?.canteen_name, counts: (result as any)?.counts || {}, auth_users_deleted: authDeleted, auth_users_failed: authFailed })
   }
 
+  if (action === 'rename_canteen') {
+    // Super Admin only: change only canteens.name (+ updated_at). No other columns.
+    // The exact name "GoCanteen" is reserved for the platform canteen (super_admin_set_subscription still special-cases it).
+    const denied = requireSuperAdmin(); if (denied) return denied
+    const canteenId = String(body?.canteen_id || '').trim()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(canteenId)) return json({ error: 'Invalid canteen.' }, 400)
+    const loaded = await loadCanteen(canteenId)
+    if ('error' in loaded) return loaded.error
+    const name = String(body?.name || '').trim()
+    if (name.length < 1 || name.length > 120) return json({ error: 'Canteen name must be between 1 and 120 characters.' }, 400)
+    if (name === 'GoCanteen' && String(loaded.canteen.name) !== 'GoCanteen') {
+      return json({ error: 'That name is reserved for the platform canteen.' }, 400)
+    }
+    if (name === String(loaded.canteen.name)) return json({ ok: true, canteen_id: canteenId, name })
+    const { error: updateError } = await admin.from('canteens')
+      .update({ name, updated_at: new Date().toISOString() })
+      .eq('id', canteenId)
+    if (updateError) return json({ error: updateError.message || 'Could not rename the canteen.' }, 500)
+    return json({ ok: true, canteen_id: canteenId, name })
+  }
+
   return json({ error: 'Unsupported action.' }, 400)
 })
