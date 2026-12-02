@@ -2075,10 +2075,12 @@ test('Admin Home (Overview top): order-for day stats, kitchen totals, payments w
   assert.match(host.querySelector('[data-testid="admin-home-kitchen"]')?.textContent || '', /Kitchen tomorrow6items/); // meals 1+1+2 guests, fish 2
   const list = host.querySelector('[data-testid="admin-home-kitchen-list"]')?.textContent || '';
   assert.match(list, /Meals4/); assert.match(list, /Fish curry2/);
-  assert.match(host.querySelector('[data-testid="admin-home-payments"]')?.textContent || '', /Payments to check1waiting/);
+  const curLabel = new Date(curY, curM - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+  const payCard = host.querySelector('[data-testid="admin-home-payments"]')?.textContent || '';
+  assert.match(payCard, /Payment checks/); assert.match(payCard, /1 pending/); assert.match(payCard, new RegExp(`${curLabel}\\s*1`));
   assert.match(host.querySelector('[data-testid="admin-home-bills"]')?.textContent || '', /Draft/);
   assert.equal(host.querySelector('[role="tablist"]'), null); // no Today/Tomorrow switch
-  for (const [re, key] of [[/Place an order/, 'place-order'], [/Kitchen list/, 'kitchen'], [/Add an expense/, 'expense'], [/bills$/, 'bills'], [/Review 1 payment/, 'payments']] as const) {
+  for (const [re, key] of [[/Place an order/, 'place-order'], [/Kitchen list/, 'kitchen'], [/Add an expense/, 'expense'], [/bills$/, 'bills'], [/Payment checks — 1 pending/, 'payments']] as const) {
     await click(byText(host.querySelector('[data-testid="admin-home-actions"]'), 'button', re as RegExp));
     assert.equal(actions.at(-1), key);
   }
@@ -2615,4 +2617,63 @@ test('Super Admin: "Edit name" sits next to the Details title, warns on a duplic
   assert.deepEqual(invokes, [{ action: 'rename_canteen', canteen_id: 'can1', name: 'Ayurveda Hospital Ladies Canteen' }]);
   assert.equal(host.querySelector('[data-testid="sa-rename-canteen-dialog"]'), null);
   assert.match(host.textContent || '', /Ayurveda Hospital Ladies Canteen/);
+});
+
+const paymentMonthLabel = (year: number, month: number) =>
+  new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+
+test('Admin Home Payment checks: multi-month, single month, and zero pending', async () => {
+  fakeDb.reset(); standard();
+  auth.user = { id: 'A1', identityId: 'a1', name: 'Priya Nair', role: 'admin', canteenName: 'Kochi' };
+  auth.perms = ['dashboard', 'payments', 'monthly_reports'];
+  data.users = []; data.orders = []; data.menuItems = [];
+  const all = { 'place-order': true, kitchen: true, expense: true, bills: true, payments: true };
+
+  // Multi-month: November 2026: 1, September 2026: 2 (newest first), total 3
+  fakeDb.db.monthly_bills = [
+    { id: 'b-nov', employee_id: 'u1', bill_month: 11, bill_year: 2026, total: 100, published: true },
+    { id: 'b-sep-a', employee_id: 'u2', bill_month: 9, bill_year: 2026, total: 80, published: true },
+    { id: 'b-sep-b', employee_id: 'u3', bill_month: 9, bill_year: 2026, total: 90, published: true },
+  ];
+  fakeDb.db.bill_payments = [
+    { id: 'p-nov', bill_id: 'b-nov', status: 'pending_verification', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'p-sep-1', bill_id: 'b-sep-a', status: 'pending_verification', created_at: '2026-10-01T00:00:00Z' },
+    { id: 'p-sep-2', bill_id: 'b-sep-b', status: 'pending_verification', created_at: '2026-10-02T00:00:00Z' },
+    { id: 'p-paid', bill_id: 'b-nov', status: 'paid', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'p-unpaid', bill_id: 'b-nov', status: 'unpaid', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'p-nr', bill_id: 'b-sep-a', status: 'not_received', created_at: '2026-10-03T00:00:00Z' },
+  ];
+  let r = await mount(createElement(M.AdminHome, { available: all, onAction: () => {} }));
+  await tick(10);
+  let card = r.host.querySelector('[data-testid="admin-home-payments"]')?.textContent || '';
+  assert.match(card, /Payment checks/); assert.match(card, /3 pending/);
+  const months = r.host.querySelector('[data-testid="admin-home-payment-months"]')?.textContent || '';
+  const nov = paymentMonthLabel(2026, 11); const sep = paymentMonthLabel(2026, 9);
+  assert.match(months, new RegExp(`${nov}\\s*1`)); assert.match(months, new RegExp(`${sep}\\s*2`));
+  assert.ok(months.indexOf(nov) < months.indexOf(sep)); // newest first
+  assert.ok(byText(r.host.querySelector('[data-testid="admin-home-actions"]'), 'button', /Payment checks — 3 pending/));
+  assert.doesNotMatch(card, /None waiting confirmation/);
+  await act(async () => r.root.unmount());
+
+  // Single month
+  fakeDb.db.monthly_bills = [{ id: 'b-nov', employee_id: 'u1', bill_month: 11, bill_year: 2026, total: 100, published: true }];
+  fakeDb.db.bill_payments = [{ id: 'p-nov', bill_id: 'b-nov', status: 'pending_verification', created_at: '2026-12-01T00:00:00Z' }];
+  r = await mount(createElement(M.AdminHome, { available: all, onAction: () => {} }));
+  await tick(10);
+  card = r.host.querySelector('[data-testid="admin-home-payments"]')?.textContent || '';
+  assert.match(card, /1 pending/); assert.match(card, new RegExp(`${nov}\\s*1`));
+  assert.ok(byText(r.host.querySelector('[data-testid="admin-home-actions"]'), 'button', /Payment checks — 1 pending/));
+  await act(async () => r.root.unmount());
+
+  // Zero pending
+  fakeDb.db.monthly_bills = [{ id: 'b-nov', employee_id: 'u1', bill_month: 11, bill_year: 2026, total: 100, published: true }];
+  fakeDb.db.bill_payments = [{ id: 'p-paid', bill_id: 'b-nov', status: 'paid', created_at: '2026-12-01T00:00:00Z' }];
+  r = await mount(createElement(M.AdminHome, { available: all, onAction: () => {} }));
+  await tick(10);
+  card = r.host.querySelector('[data-testid="admin-home-payments"]')?.textContent || '';
+  assert.match(card, /Payment checks/); assert.match(card, /None waiting confirmation/);
+  assert.ok(card.includes('0'));
+  assert.equal(r.host.querySelector('[data-testid="admin-home-payment-months"]'), null);
+  const zeroBtn = byText(r.host.querySelector('[data-testid="admin-home-actions"]'), 'button', /Payment checks/);
+  assert.ok(zeroBtn); assert.doesNotMatch(zeroBtn.textContent || '', /pending/);
 });
