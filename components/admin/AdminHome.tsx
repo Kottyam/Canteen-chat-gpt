@@ -3,9 +3,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { getOrderTargetDate, loadOrderForSetting, OrderFor } from '../../utils/orderTargetDate';
-import { loadPaymentsForMonth } from '../../services/payments';
+import { loadPendingPaymentVerificationCounts, PendingPaymentVerificationCounts } from '../../services/payments';
 import { loadAdminBills } from '../../services/monthlyBills';
-import { previousBillingPeriod, istBusinessDate } from '../../supabase/functions/_shared/poolingBilling';
+import { previousBillingPeriod } from '../../supabase/functions/_shared/poolingBilling';
 import { formatBusinessDayHeading, formatOrderDayDate, getMemberGreeting } from '../../utils/memberHome';
 
 export type AdminHomeAction = 'place-order' | 'kitchen' | 'expense' | 'bills' | 'payments';
@@ -17,23 +17,23 @@ interface Props {
 
 const monthName = (year: number, month: number) =>
   new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long' });
+const billMonthLabel = (year: number, month: number) =>
+  new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
 
 const AdminHome: React.FC<Props> = ({ onAction, available }) => {
   const { user } = useAuth();
   const { orders, users, menuItems } = useData();
   const [orderFor, setOrderFor] = useState<OrderFor>('today');
-  const [pendingPayments, setPendingPayments] = useState<number | null>(null);
+  const [pendingPayments, setPendingPayments] = useState<PendingPaymentVerificationCounts | null>(null);
   const [billState, setBillState] = useState<{ published: number; total: number } | null>(null);
   const now = useMemo(() => new Date(), []);
   const period = useMemo(() => previousBillingPeriod(now), [now]);
-  const [curY, curM] = istBusinessDate(now).split('-').map(Number);
-
   useEffect(() => {
     let alive = true;
     void loadOrderForSetting().then(v => { if (alive) setOrderFor(v); }).catch(() => {});
     if (available.payments) {
-      void loadPaymentsForMonth(curM, curY)
-        .then(rows => { if (alive) setPendingPayments(rows.filter((r: any) => r.status === 'pending_verification').length); })
+      void loadPendingPaymentVerificationCounts()
+        .then(rows => { if (alive) setPendingPayments(rows); })
         .catch(() => { if (alive) setPendingPayments(null); });
     }
     if (available.bills) {
@@ -93,7 +93,7 @@ const AdminHome: React.FC<Props> = ({ onAction, available }) => {
       ? `${billState.published} member bill${billState.published === 1 ? '' : 's'} published`
       : 'not published yet';
 
-  const Stat: React.FC<{ testId: string; title: string; value: React.ReactNode; sub: string; tone?: 'amber' | 'green'; onClick?: () => void }> = ({ testId, title, value, sub, tone, onClick }) => {
+  const Stat: React.FC<{ testId: string; title: string; value: React.ReactNode; sub?: string; tone?: 'amber' | 'green'; onClick?: () => void; children?: React.ReactNode }> = ({ testId, title, value, sub, tone, onClick, children }) => {
     const toneCls = tone === 'amber'
       ? 'border-amber-200 bg-amber-50 text-amber-900'
       : tone === 'green'
@@ -105,7 +105,8 @@ const AdminHome: React.FC<Props> = ({ onAction, available }) => {
         className={`w-full rounded-2xl border p-4 text-left shadow-sm ${toneCls} ${onClick ? 'hover:shadow-md' : ''}`}>
         <p className="text-xs font-semibold opacity-80">{title}</p>
         <p className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{value}</p>
-        <p className="mt-0.5 text-xs opacity-80">{sub}</p>
+        {sub ? <p className="mt-0.5 text-xs opacity-80">{sub}</p> : null}
+        {children}
       </Tag>
     );
   };
@@ -115,7 +116,7 @@ const AdminHome: React.FC<Props> = ({ onAction, available }) => {
     { key: 'kitchen', label: 'Kitchen list', icon: '🍲' },
     { key: 'expense', label: 'Add an expense', icon: '₹' },
     { key: 'bills', label: `${billMonth} bills`, icon: '📄' },
-    { key: 'payments', label: pendingPayments ? `Review ${pendingPayments} payment${pendingPayments === 1 ? '' : 's'}` : 'Payment checks', icon: '✓' },
+    { key: 'payments', label: pendingPayments && pendingPayments.total > 0 ? `Payment checks — ${pendingPayments.total} pending` : 'Payment checks', icon: '✓' },
   ];
   const visibleActions = actions.filter(a => available[a.key]);
 
@@ -135,8 +136,20 @@ const AdminHome: React.FC<Props> = ({ onAction, available }) => {
           sub="members ordered" />
         <Stat testId="admin-home-kitchen" title={orderFor === 'tomorrow' ? 'Kitchen tomorrow' : 'Kitchen today'} value={kitchenTotal} sub="items to prepare" />
         {available.payments && (
-          <Stat testId="admin-home-payments" title="Payments to check" value={pendingPayments ?? '—'} sub="waiting confirmation" tone="amber"
-            onClick={() => onAction('payments')} />
+          <Stat testId="admin-home-payments" title="Payment checks"
+            value={pendingPayments == null ? '—' : pendingPayments.total === 0 ? '0' : `${pendingPayments.total} pending`}
+            sub={pendingPayments == null ? 'waiting confirmation' : pendingPayments.total === 0 ? 'None waiting confirmation' : undefined}
+            tone="amber" onClick={() => onAction('payments')}>
+            {pendingPayments && pendingPayments.months.length > 0 && (
+              <ul data-testid="admin-home-payment-months" className="mt-2">
+                {pendingPayments.months.map((m, i) => (
+                  <li key={`${m.year}-${m.month}`} className={`flex justify-between gap-2 text-xs font-bold ${i === 0 ? '' : 'mt-0.5 border-t border-amber-200/80 pt-1'}`}>
+                    <span>{billMonthLabel(m.year, m.month)}</span><span>{m.count}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Stat>
         )}
         {available.bills && (
           <Stat testId="admin-home-bills" title={`${billMonth} bills`} value={billValue} sub={billSub} tone="green"
@@ -151,7 +164,7 @@ const AdminHome: React.FC<Props> = ({ onAction, available }) => {
             <div data-testid="admin-home-actions" className="grid grid-cols-2 gap-3 lg:grid-cols-1">
               {visibleActions.map(a => (
                 <button key={a.key} type="button" onClick={() => onAction(a.key)}
-                  className={`flex min-h-14 items-center gap-3 rounded-2xl border px-4 py-3 text-left text-sm font-bold shadow-sm ${a.primary ? 'border-primary-600 bg-primary-600 text-white hover:bg-primary-700' : 'border-gray-100 bg-white text-gray-900 hover:bg-gray-50'}`}>
+                  className={`flex min-h-14 items-center gap-3 rounded-2xl border px-4 py-3 text-left text-sm font-bold shadow-sm ${a.key === 'payments' ? 'col-span-2 lg:col-span-1' : ''} ${a.primary ? 'border-primary-600 bg-primary-600 text-white hover:bg-primary-700' : 'border-gray-100 bg-white text-gray-900 hover:bg-gray-50'}`}>
                   <span aria-hidden="true" className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${a.primary ? 'bg-white/20' : 'bg-primary-50 text-primary-700'}`}>{a.icon}</span>
                   <span>{a.label}</span>
                 </button>

@@ -76,6 +76,39 @@ export async function loadPaymentsForMonth(month: number, year: number) {
   return bills.flatMap((b: any) => payments.filter((p: any) => p.bill_id === b.id).map((p: any) => ({ ...p, monthly_bills: b })));
 }
 
+export interface PendingPaymentMonthCount { year: number; month: number; count: number; }
+export interface PendingPaymentVerificationCounts { total: number; months: PendingPaymentMonthCount[]; }
+
+/** Pending member payment verifications for this canteen (RLS-scoped), grouped by bill month, newest first. */
+export async function loadPendingPaymentVerificationCounts(): Promise<PendingPaymentVerificationCounts> {
+  if (!supabaseEnabled || !supabase) return { total: 0, months: [] };
+  const { data: payments, error } = await supabase
+    .from('bill_payments')
+    .select('id, bill_id, status')
+    .eq('status', 'pending_verification');
+  if (error) throw error;
+  const rows = payments || [];
+  if (!rows.length) return { total: 0, months: [] };
+  const ids = [...new Set(rows.map((p: any) => p.bill_id).filter(Boolean))];
+  const { data: bills, error: billError } = await supabase
+    .from('monthly_bills')
+    .select('id, bill_month, bill_year')
+    .in('id', ids);
+  if (billError) throw billError;
+  const byId = new Map((bills || []).map((b: any) => [b.id, b]));
+  const tallies = new Map<string, PendingPaymentMonthCount>();
+  for (const p of rows) {
+    const b = byId.get(p.bill_id);
+    if (!b || b.bill_month == null || b.bill_year == null) continue;
+    const key = `${Number(b.bill_year)}-${Number(b.bill_month)}`;
+    const cur = tallies.get(key) || { year: Number(b.bill_year), month: Number(b.bill_month), count: 0 };
+    cur.count += 1;
+    tallies.set(key, cur);
+  }
+  const months = [...tallies.values()].sort((a, b) => b.year - a.year || b.month - a.month);
+  return { total: months.reduce((s, m) => s + m.count, 0), months };
+}
+
 export async function approveBillPayment(paymentId: string) { return setBillPaymentStatus(paymentId, 'paid'); }
 
 export async function setBillPaymentStatus(paymentId: string, status: 'paid' | 'not_received') {
