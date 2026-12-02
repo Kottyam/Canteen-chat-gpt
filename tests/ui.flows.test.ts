@@ -2572,3 +2572,47 @@ test('Super Admin: a canteen without a Canteen ID is confirmed by typing its exa
   await click(host.querySelector('[data-testid="sa-delete-confirm"]')); await tick(8);
   assert.deepEqual(invokes, [{ action: 'delete_canteen', canteen_id: 'can2', confirmation: 'Kochi Canteen' }]);
 });
+
+test('Super Admin: "Edit name" sits next to the Details title, warns on a duplicate, and calls rename_canteen', async () => {
+  fakeDb.reset();
+  auth.user = { id: 'SA1', name: 'Super Admin', role: 'admin', adminRole: 'super_admin' };
+  fakeDb.db.canteens = [
+    { id: 'can1', name: 'Ayurveda hospital ladies canteen', owner_id: 'placeholder-1', created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z', archived: false, login_id: 'AH1', login_user_id: 'login-1' },
+    { id: 'can2', name: 'Kochi', owner_id: 'o2', created_at: '2026-10-29T00:00:00Z', updated_at: '2026-10-29T00:00:00Z', archived: false },
+  ];
+  fakeDb.db.profiles = [];
+  fakeDb.rpcHandlers.super_admin_platform_stats = () => ({ data: { total_canteens: 2, active_canteens: 2 } });
+  const invokes: any[] = [];
+  fakeDb.functionHandlers['manage-canteen-login'] = (body: any) => {
+    invokes.push(body);
+    if (body.action === 'rename_canteen') {
+      const row = fakeDb.db.canteens.find((c: any) => c.id === body.canteen_id);
+      if (row) row.name = body.name;
+      return { data: { ok: true, canteen_id: body.canteen_id, name: body.name } };
+    }
+    return { data: { ok: true } };
+  };
+  const { host } = await mount(createElement(M.SuperAdminDashboard));
+  await tick(8);
+  await click(byText(host, 'button', /^Canteens$/));
+  await tick(4);
+  assert.equal(host.querySelector('[data-testid="sa-rename-canteen"]'), null); // only inside Details
+  await click(byText(host, 'button', /^Details$/));
+  await tick(4);
+  const btn = host.querySelector('[data-testid="sa-rename-canteen"]');
+  assert.ok(btn); assert.match(btn.textContent || '', /Edit name/);
+  assert.equal((btn.previousElementSibling as HTMLElement | null)?.tagName, 'H3');
+  await click(btn); await tick(2);
+  const dlg = host.querySelector('[data-testid="sa-rename-canteen-dialog"]');
+  assert.ok(dlg);
+  const input = dlg.querySelector('input[aria-label="Canteen name"]');
+  assert.ok(input);
+  await type(input, 'Kochi'); await tick(1);
+  assert.match(dlg.textContent || '', /already called/);
+  assert.equal((host.querySelector('[data-testid="sa-rename-save"]') as HTMLButtonElement).disabled, false);
+  await type(input, 'Ayurveda Hospital Ladies Canteen'); await tick(1);
+  await click(host.querySelector('[data-testid="sa-rename-save"]')); await tick(8);
+  assert.deepEqual(invokes, [{ action: 'rename_canteen', canteen_id: 'can1', name: 'Ayurveda Hospital Ladies Canteen' }]);
+  assert.equal(host.querySelector('[data-testid="sa-rename-canteen-dialog"]'), null);
+  assert.match(host.textContent || '', /Ayurveda Hospital Ladies Canteen/);
+});

@@ -51,3 +51,8 @@ export async function loadDeleteCanteenCounts(canteenId: string): Promise<Delete
 export async function deleteCanteenPermanently(canteenId: string, confirmation: string) {
   return invoke({ action: 'delete_canteen', canteen_id: canteenId, confirmation });
 }
+
+/** Super Admin: rename a canteen. Server trims and allows 1–120 characters; refuses the reserved name GoCanteen unless that is already this canteen's name. */
+export async function renameCanteen(canteenId: string, name: string) {
+  return invoke({ action: 'rename_canteen', canteen_id: canteenId, name });
+}
