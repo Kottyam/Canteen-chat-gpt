@@ -338,5 +338,37 @@ Deno.serve(async (req) => {
     }
   }
 
+  if (action === 'delete_canteen') {
+    // PERMANENT delete of one ARCHIVED canteen (Super Admin only). The database function removes every row;
+    // this action removes the auth users it returns (members, staff logins, the Canteen-ID login, the placeholder owner).
+    // A real (Google) owner account is never returned, so it is never deleted.
+    const denied = requireSuperAdmin(); if (denied) return denied
+    const canteenId = String(body?.canteen_id || '').trim()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(canteenId)) return json({ error: 'Invalid canteen.' }, 400)
+    const loaded = await loadCanteen(canteenId)
+    if ('error' in loaded) return loaded.error
+    const target = loaded.canteen
+    if (callerProfile.canteen_id === canteenId) return json({ error: 'You cannot delete your own canteen.' }, 403)
+    if (!target.archived) return json({ error: 'Archive this canteen first. Only an archived canteen can be deleted.' }, 409)
+    // Typed confirmation, re-checked here: the Canteen ID when the canteen has one (not case-sensitive), otherwise the exact name.
+    const typed = String(body?.confirmation ?? '').trim()
+    const confirmed = target.login_id ? normalizeLoginId(typed) === normalizeLoginId(target.login_id) : typed === String(target.name)
+    if (!typed || !confirmed) return json({ error: target.login_id ? 'The Canteen ID you typed does not match.' : 'The canteen name you typed does not match.' }, 400)
+
+    const { data: result, error: deleteError } = await admin.rpc('super_admin_delete_canteen_data', { p_canteen_id: canteenId, p_actor_id: caller.id })
+    if (deleteError) return json({ error: deleteError.message || 'Could not delete the canteen.' }, 400)
+
+    const authIds: string[] = Array.isArray((result as any)?.auth_user_ids) ? (result as any).auth_user_ids : []
+    let authDeleted = 0
+    const authFailed: string[] = []
+    for (const id of authIds) {
+      if (id === caller.id) continue
+      const { error: authError } = await admin.auth.admin.deleteUser(id)
+      if (authError && !/not.?found/i.test(String(authError.message || ''))) authFailed.push(id)
+      else authDeleted++
+    }
+    return json({ ok: true, canteen_id: canteenId, canteen_name: (result as any)?.canteen_name, counts: (result as any)?.counts || {}, auth_users_deleted: authDeleted, auth_users_failed: authFailed })
+  }
+
   return json({ error: 'Unsupported action.' }, 400)
 })

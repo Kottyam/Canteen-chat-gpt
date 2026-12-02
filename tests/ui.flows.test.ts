@@ -2495,3 +2495,80 @@ test('Super Admin Canteens and Subscriptions: status tabs, counts, sort, expiry 
   // After filtering to one canteen, empty-state text is absent
   assert.doesNotMatch(host.textContent || '', /No canteens in this group/);
 });
+
+test('Super Admin: "Delete Canteen…" sits next to Archive, shows counts + blockers, needs the typed Canteen ID, and calls delete_canteen', async () => {
+  fakeDb.reset();
+  auth.user = { id: 'SA1', name: 'Super Admin', role: 'admin', adminRole: 'super_admin' };
+  fakeDb.db.canteens = [{ id: 'can1', name: 'Ayurveda hospital ladies canteen', owner_id: 'placeholder-1', created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z', archived: false, login_id: 'AH1', login_user_id: 'login-1' }];
+  fakeDb.db.profiles = [];
+  fakeDb.rpcHandlers.super_admin_platform_stats = () => ({ data: { total_canteens: 1, active_canteens: 1 } });
+  const countsFor = (archived: boolean) => ({ data: {
+    canteen: { id: 'can1', name: 'Ayurveda hospital ladies canteen', login_id: 'AH1', archived }, counts: { orders: 2, expenses: 2, weekly_menu: 1, notifications: 0 },
+    members_active: 0, members_deleted: 2, admins: 1, auth_users_to_remove: 4,
+    blockers: archived ? [] : ['Archive this canteen first. Only an archived canteen can be deleted.'], can_delete: archived } });
+  fakeDb.rpcHandlers.super_admin_delete_canteen_counts = () => countsFor(Boolean(fakeDb.db.canteens[0]?.archived));
+  const invokes: any[] = [];
+  fakeDb.functionHandlers['manage-canteen-login'] = (body: any) => { invokes.push(body); fakeDb.db.canteens = []; return { data: { ok: true, auth_users_deleted: 4, auth_users_failed: [] } }; };
+  const { host } = await mount(createElement(M.SuperAdminDashboard));
+  await tick(8);
+  await click(byText(host, 'button', /^Canteens$/));
+  await tick(4);
+  assert.equal(host.querySelector('[data-testid="sa-delete-canteen"]'), null); // only inside Details
+  await click(byText(host, 'button', /^Details$/));
+  await tick(4);
+  const del = host.querySelector('[data-testid="sa-delete-canteen"]');
+  assert.ok(del); assert.match(del.textContent || '', /^Delete Canteen…$/);
+  assert.equal(del.previousElementSibling?.textContent, 'Archive Canteen'); // next to Archive
+  assert.match(del.className, /bg-red-700/);
+
+  // not archived: counts shown, blocker shown, no typed field, confirm disabled
+  await click(del); await tick(4);
+  let dlg = host.querySelector('[data-testid="sa-delete-canteen-dialog"]');
+  assert.ok(dlg); assert.match(dlg.textContent || '', /Orders2/); assert.match(dlg.textContent || '', /2 deleted/); assert.match(dlg.textContent || '', /Archive this canteen first/);
+  assert.equal(dlg.querySelector('input[aria-label="Confirm canteen to delete"]'), null);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  await click(byText(dlg, 'button', /^Cancel$/)); await tick(2);
+  assert.equal(host.querySelector('[data-testid="sa-delete-canteen-dialog"]'), null);
+  assert.equal(invokes.length, 0);
+
+  // archived: needs the typed ID
+  fakeDb.db.canteens[0].archived = true;
+  await click(host.querySelector('[data-testid="sa-delete-canteen"]')); await tick(4);
+  dlg = host.querySelector('[data-testid="sa-delete-canteen-dialog"]');
+  assert.equal(dlg.querySelector('[data-testid="sa-delete-blockers"]'), null);
+  const input = dlg.querySelector('input[aria-label="Confirm canteen to delete"]');
+  assert.ok(input); assert.match(dlg.textContent || '', /Canteen ID AH1/);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  await type(input, 'AH2'); await tick(1);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  await type(input, 'ah1'); await tick(1);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, false);
+  await click(host.querySelector('[data-testid="sa-delete-confirm"]')); await tick(8);
+  assert.deepEqual(invokes, [{ action: 'delete_canteen', canteen_id: 'can1', confirmation: 'ah1' }]);
+  assert.equal(host.querySelector('[data-testid="sa-delete-canteen-dialog"]'), null);
+  assert.doesNotMatch(host.textContent || '', /Ayurveda hospital ladies canteen/); // back to the list, canteen gone
+});
+
+test('Super Admin: a canteen without a Canteen ID is confirmed by typing its exact name', async () => {
+  fakeDb.reset();
+  auth.user = { id: 'SA1', name: 'Super Admin', role: 'admin', adminRole: 'super_admin' };
+  fakeDb.db.canteens = [{ id: 'can2', name: 'Kochi Canteen', owner_id: 'GO1', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', archived: true }];
+  fakeDb.db.profiles = [{ id: 'GO1', full_name: 'Owner', role: 'admin', admin_role: 'owner', status: 'active', canteen_id: 'can2' }];
+  fakeDb.rpcHandlers.super_admin_platform_stats = () => ({ data: { total_canteens: 1, active_canteens: 1 } });
+  fakeDb.rpcHandlers.super_admin_delete_canteen_counts = () => ({ data: { canteen: { id: 'can2', name: 'Kochi Canteen', login_id: null, archived: true }, counts: {}, members_active: 3, members_deleted: 0, admins: 1, auth_users_to_remove: 3, blockers: [], can_delete: true } });
+  const invokes: any[] = [];
+  fakeDb.functionHandlers['manage-canteen-login'] = (body: any) => { invokes.push(body); return { data: { ok: true, auth_users_deleted: 3, auth_users_failed: [] } }; };
+  const { host } = await mount(createElement(M.SuperAdminDashboard));
+  await tick(8);
+  await click(byText(host, 'button', /^Canteens$/)); await tick(4);
+  await click(byText(host, 'button', /^Details$/)); await tick(4);
+  await click(host.querySelector('[data-testid="sa-delete-canteen"]')); await tick(4);
+  const input = host.querySelector('input[aria-label="Confirm canteen to delete"]');
+  assert.match(host.querySelector('[data-testid="sa-delete-canteen-dialog"]').textContent || '', /the canteen name Kochi Canteen/);
+  await type(input, 'kochi canteen'); await tick(1);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  await type(input, 'Kochi Canteen'); await tick(1);
+  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, false);
+  await click(host.querySelector('[data-testid="sa-delete-confirm"]')); await tick(8);
+  assert.deepEqual(invokes, [{ action: 'delete_canteen', canteen_id: 'can2', confirmation: 'Kochi Canteen' }]);
+});

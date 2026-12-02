@@ -34,8 +34,9 @@
 //    remaining paise are given by largest remainder (members by memberId), so the
 //    distributed total equals the expense total exactly.
 
-/** 3 = proportional share of total expense by chargeable days (after mess cut). Server rejects older. */
-export const POOLING_ENGINE_VERSION = 3;
+/** 3 = proportional share of total expense by chargeable days (after mess cut). Server rejects older.
+ *  4 = expenses / Common bill dated on or after a member's leave date are not charged to that member. */
+export const POOLING_ENGINE_VERSION = 4;
 
 export type BillingModel = 'standard' | 'pooling';
 export type BillSendMode = 'manual' | 'automatic';
@@ -360,6 +361,21 @@ export function allocateSharedSpecials(
   return { byMember, pending, summaries, unallocatedPaise, warnings, issues };
 }
 
+/**
+ * Does `member` share an expense / Common-bill item dated `date`?
+ * A member who has left (period `to` = leave date) shares only items dated STRICTLY BEFORE the leave date;
+ * the leave day itself and later days are excluded (until a later period re-opens). Dates before the member's
+ * first period are unchanged (a mid-month joiner still shares the whole month), and members with no leave date
+ * always share. `fallbackStart` is the month start used when a period has no `from`.
+ */
+export function memberSharesOnDate(member: PoolingMember, date: string, fallbackStart: string): boolean {
+  const ps = member.periods?.length ? member.periods : [{ from: member.activeFrom || fallbackStart, to: member.activeTo ?? null }];
+  if (!ps.some(p => p.to)) return true;
+  const firstFrom = ps.reduce((m, p) => ((p.from || fallbackStart) < m ? (p.from || fallbackStart) : m), '9999-12-31');
+  if (date < firstFrom) return true;
+  return ps.some(p => (p.from || fallbackStart) <= date && (!p.to || date < p.to));
+}
+
 export function computePoolingBills(input: PoolingInput): PoolingResult {
   const { year, month } = input;
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) throw new Error('Invalid billing month');
@@ -439,25 +455,43 @@ export function computePoolingBills(input: PoolingInput): PoolingResult {
     if (expenseSplitModeOrDefault(e.splitMode) === 'all_members') commonTotal += a;
     else eaterTotal += a;
   }
-  const totalChargeableDays = members.reduce((s, m) => s + (chargeable.get(m.memberId)?.size || 0), 0);
+  // Group each expense by the members who share it (those who had not left before its date). With nobody
+  // leaving mid-month there is exactly one group = the whole cohort, i.e. the previous whole-month split.
+  const groupOf = (date: string) => members.filter(m => memberSharesOnDate(m, date, start));
+  const eaterGroups = new Map<string, { ids: string[]; total: number }>();
+  const commonGroups = new Map<string, { ids: string[]; total: number }>();
+  let leaverExcluded = false;
+  for (const e of input.expenses) {
+    if (!inMonth(e.date)) continue;
+    const a = Math.round(Number(e.amountPaise) || 0);
+    if (a <= 0) continue;
+    const ids = groupOf(e.date).map(m => m.memberId);
+    if (ids.length < members.length) leaverExcluded = true;
+    const groups = expenseSplitModeOrDefault(e.splitMode) === 'all_members' ? commonGroups : eaterGroups;
+    const key = ids.join('|');
+    const g = groups.get(key) || { ids, total: 0 };
+    g.total += a; groups.set(key, g);
+  }
   let unallocated = 0;
   const exact = new Map<string, number>();
-  if (totalChargeableDays === 0) {
-    unallocated = eaterTotal;
-    members.forEach(m => exact.set(m.memberId, 0));
-  } else {
-    for (const m of members) {
-      const days = chargeable.get(m.memberId)?.size || 0;
-      exact.set(m.memberId, (eaterTotal * days) / totalChargeableDays);
-    }
+  members.forEach(m => exact.set(m.memberId, 0));
+  for (const g of eaterGroups.values()) {
+    const groupDays = g.ids.reduce((s, id) => s + (chargeable.get(id)?.size || 0), 0);
+    if (groupDays === 0) { unallocated += g.total; continue; }
+    for (const id of g.ids) exact.set(id, exact.get(id)! + (g.total * (chargeable.get(id)?.size || 0)) / groupDays);
   }
   if (unallocated > 0) warnings.push('No chargeable days: amount left unallocated for admin review.');
   const allocatable = eaterTotal - unallocated;
   const daily = allocatable, overhead = 0;
   const rounded = largestRemainder(allocatable, members.map(m => ({ key: m.memberId, v: exact.get(m.memberId)! })));
-  const commonShares = members.length ? apportion(commonTotal, members.map(m => ({ key: m.memberId, weight: 1 }))) : new Map<string, number>();
-  const commonUnallocated = members.length ? 0 : commonTotal;
-  if (commonUnallocated > 0) warnings.push('No members this month: Common bill left unallocated for admin review.');
+  const commonShares = new Map<string, number>();
+  let commonUnallocated = 0;
+  for (const g of commonGroups.values()) {
+    if (!g.ids.length) { commonUnallocated += g.total; continue; }
+    for (const [id, v] of apportion(g.total, g.ids.map(id => ({ key: id, weight: 1 })))) commonShares.set(id, (commonShares.get(id) || 0) + v);
+  }
+  if (commonUnallocated > 0) warnings.push(members.length ? 'No eligible members for part of the Common bill: left unallocated for admin review.' : 'No members this month: Common bill left unallocated for admin review.');
+  if (leaverExcluded) warnings.push('Expenses dated on or after a member\'s leave date are not charged to that member.');
   const shared = allocateSharedSpecials(input.sharedSpecialCosts, input.sharedSpecialOrders, inMonth, new Set(members.map(m => m.memberId)));
   warnings.push(...shared.warnings);
   issues.push(...shared.issues);

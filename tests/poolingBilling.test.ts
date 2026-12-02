@@ -129,9 +129,10 @@ test('join on day 4 with no other absence (3 < 6): no mess cut, full month share
   const b = line(r, 'B'); assert.equal(b.absentDays, 3); assert.equal(b.messCutApplied, false);
   assert.equal(b.chargeableDays, 30); assert.equal(b.sharePaise, 30 * 1500);
 });
-test('removed after day 27 (3 post-exit days < 6): stays billed for the month, full share', () => {
+test('removed on day 27 (3 post-exit days < 6): no mess cut, but shares only items dated before the leave day (engine v4)', () => {
   const r = computePoolingBills(base({ members: [{ memberId: 'A' }, { memberId: 'B', periods: [{ from: '2026-01-01', to: d(27) }] }], expenses: daily, orders: [...orders('A', range(1, 30)), ...orders('B', range(1, 27))] }));
-  assert.equal(line(r, 'B').messCutApplied, false); assert.equal(line(r, 'B').sharePaise, 30 * 1500);
+  assert.equal(line(r, 'B').messCutApplied, false); assert.equal(line(r, 'B').sharePaise, 26 * 1500); // items dated 27..30 (on/after leave day) are not B's; they fall to A
+  assert.equal(line(r, 'A').sharePaise, 90000 - 26 * 1500);
 });
 test('post-exit + ordinary absence reaching 6 together: mess cut excludes all of them', () => {
   const r = computePoolingBills(base({ members: [{ memberId: 'A' }, { memberId: 'B', periods: [{ from: '2026-01-01', to: d(25) }] }], expenses: daily,

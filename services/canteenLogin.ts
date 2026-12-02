@@ -33,3 +33,21 @@ export async function changeCanteenLoginPassword(currentPassword: string, newPas
 export async function createCanteenWithLoginId(name: string, loginId: string, password: string) {
   return invoke({ action: 'create_canteen', name, login_id: loginId, password });
 }
+
+export interface DeleteCanteenCounts {
+  canteen: { id: string; name: string; login_id: string | null; archived: boolean };
+  counts: Record<string, number>;
+  members_active: number; members_deleted: number; admins: number; auth_users_to_remove: number;
+  blockers: string[]; can_delete: boolean;
+}
+/** Read-only counts for the Delete Canteen dialog (Super Admin only). */
+export async function loadDeleteCanteenCounts(canteenId: string): Promise<DeleteCanteenCounts> {
+  if (!supabase) throw new Error('Supabase is not enabled.');
+  const { data, error } = await supabase.rpc('super_admin_delete_canteen_counts', { p_canteen_id: canteenId });
+  if (error) throw error;
+  return data as DeleteCanteenCounts;
+}
+/** PERMANENT. `confirmation` = the Canteen ID (or the exact canteen name when it has no ID); re-checked on the server. */
+export async function deleteCanteenPermanently(canteenId: string, confirmation: string) {
+  return invoke({ action: 'delete_canteen', canteen_id: canteenId, confirmation });
+}

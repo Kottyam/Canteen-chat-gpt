@@ -25,4 +25,4 @@ done
 echo "migrations replayed with $fails unrelated failures; pooling migrations (20261107100000 + 20261107101029): $ours"
 [ "$ours" = ok ] || exit 1
 psql "$URL" -Xq -v ON_ERROR_STOP=1 -f supabase/tests/fixtures.sql -f supabase/tests/fixtures_data.sql >/dev/null
-PGTEST_URL="$URL" node --test tests/db.integration.test.ts
+PGTEST_URL="$URL" node --test tests/db.integration.test.ts tests/db.deleteCanteen.test.ts
