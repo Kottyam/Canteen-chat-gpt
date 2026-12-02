@@ -159,11 +159,13 @@ test('history/calendar shows the server-RECORDED special price x qty, not the cu
   await M.refreshCurrentSpecials();
   const { host } = await mount(createElement(M.OrderCalendar));
   await click(byText(host, 'button', new RegExp(d1)));
-  assert.match(host.textContent, /Fish Fry × 2₹51\.00 extra/); // 2 x recorded 25.50
-  assert.match(host.textContent, /Fish Fry × 1₹25\.50 extra/); // guest, recorded
+  assert.match(host.textContent, /Fish Fry₹51\.00 extra/); // recorded 2 x 25.50 still shown as extra; member × 2 hidden
+  assert.doesNotMatch(host.textContent, /Fish Fry × 2/);
+  assert.match(host.textContent, /Fish Fry × 1₹25\.50 extra/); // guest quantity stays visible
   assert.doesNotMatch(host.textContent, /₹80\.00|₹40\.00/); // current menu price never used for history
   await click(byText(host, 'button', new RegExp(d2)));
-  assert.match(host.textContent, /Meals × 1/);
+  assert.match(host.textContent, /Meals/);
+  assert.doesNotMatch(host.textContent, /Meals × 1/);
   assert.doesNotMatch(host.textContent, /₹30\.00|₹0\.00/); // old normal pool order: no retro price, no ₹0
 });
 
@@ -1981,6 +1983,8 @@ test('Member Home redesign: calm header, cutoff countdown, order-for day only, V
   const closed = await mount(createElement(M.EmployeeDashboard));
   await tick(10);
   assert.equal(byText(closed.host.querySelector('[data-testid="home-meal-card"]'), 'button', /^Cancel order$/), undefined);
+  assert.match(closed.host.querySelector('[data-testid="home-meal-card"]')?.textContent || '', /Meals · Fish Fry/);
+  assert.doesNotMatch(closed.host.querySelector('[data-testid="home-meal-card"]')?.textContent || '', /Fish Fry × 2|Meals × /);
   assert.doesNotMatch(closed.host.querySelector('[data-testid="home-menu-card"]')?.textContent || '', /₹60/);
   await act(async () => closed.root.unmount());
 

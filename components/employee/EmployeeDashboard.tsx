@@ -49,7 +49,8 @@ const summarizeOrderLines = (
   items: Record<string, boolean> | undefined,
   quantities: Record<string, number> | undefined,
   snapshotNames: Record<string, string> | undefined,
-  nameByCode: Map<string, string>
+  nameByCode: Map<string, string>,
+  hideQuantity = false
 ): string[] => {
   if (!items) return [];
   return Object.keys(items)
@@ -57,14 +58,15 @@ const summarizeOrderLines = (
     .map(code => {
       const label = snapshotNames?.[code] || nameByCode.get(code) || code;
       const n = Number(quantities?.[code] ?? 1);
-      return n > 1 ? `${label} × ${n}` : label;
+      return hideQuantity || n <= 1 ? label : `${label} × ${n}`;
     });
 };
 
 const EmployeeDashboard: React.FC = () => {
   const { user, logout } = useAuth();
   const { orders, setOrders, refreshOrders, menuItems } = useData();
-  const { pooling } = useBillingSettings();
+  const { pooling, loaded } = useBillingSettings();
+  const hideMemberQty = loaded && pooling;
   const guestOrdersOn = useGuestOrdersEnabled();
   const { poll: activePoll, open: activePollOpen } = useActivePoll();
 
@@ -142,9 +144,10 @@ const EmployeeDashboard: React.FC = () => {
         viewOrder?.items,
         viewOrder?.itemQuantities,
         viewOrder?.itemNames,
-        nameByCode
+        nameByCode,
+        hideMemberQty
       ),
-    [viewOrder, nameByCode]
+    [viewOrder, nameByCode, hideMemberQty]
   );
   const guestOrderLines = useMemo(
     () =>
