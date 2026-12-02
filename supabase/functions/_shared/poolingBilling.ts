@@ -26,23 +26,16 @@
 //    cut). 'all_members' expenses (Common bill) are combined and split equally among
 //    the monthly cohort (every employee whose membership overlaps the month, including
 //    zero-order and mid-month joiners/leavers; not admins or guests). Common bill is
-//    not reduced by mess cut for members who are still active. No unallocated leftover on
-//    the food pool unless there are zero chargeable days.
-//    Engine v4, Common bill for members who have LEFT (no period covers the end of the
-//    billing window): their weight is chargeableDays/windowDays (integer weights:
-//    chargeableDays vs windowDays for active members), so post-exit days that the mess-cut
-//    method drops are not charged Common either; chargeableDays 0 = Rs 0 Common. The rest is
-//    spread over the others by the same weights. If nobody has weight, the Common bill is
-//    left unallocated with a warning (or if the cohort is empty). With nobody left, every
-//    weight is 1 = the v3 equal split.
+//    not reduced by mess cut. No unallocated leftover on the food pool unless there are
+//    zero chargeable days; Common bill is unallocated only if the cohort is empty.
 //    A running-month draft (asOf) uses only elapsed operating days and expenses dated <= asOf.
 //  * Special-item snapshots and Admin Added amounts are added on top (never deducted).
 //  * Rounding: exact fractional shares are computed, floored to paise and the
 //    remaining paise are given by largest remainder (members by memberId), so the
 //    distributed total equals the expense total exactly.
 
-/** 4 = v3 (proportional food share by chargeable days) + Common bill weighted by chargeable days for members who have left. Server rejects < 2. */
-export const POOLING_ENGINE_VERSION = 4;
+/** 3 = proportional share of total expense by chargeable days (after mess cut). Server rejects older. */
+export const POOLING_ENGINE_VERSION = 3;
 
 export type BillingModel = 'standard' | 'pooling';
 export type BillSendMode = 'manual' | 'automatic';
@@ -462,20 +455,9 @@ export function computePoolingBills(input: PoolingInput): PoolingResult {
   const allocatable = eaterTotal - unallocated;
   const daily = allocatable, overhead = 0;
   const rounded = largestRemainder(allocatable, members.map(m => ({ key: m.memberId, v: exact.get(m.memberId)! })));
-  // Common bill: equal split (v3). Engine v4: a member who has LEFT is weighted by chargeableDays
-  // (active members by windowDays), so mess-cut/post-exit days are not charged Common to them.
-  const hasLeft = (m: PoolingMember) => {
-    const ps = m.periods?.length ? m.periods : [{ from: m.activeFrom || start, to: m.activeTo ?? null }];
-    return !ps.some(p => !p.to || p.to > end);
-  };
-  const anyLeft = members.some(hasLeft);
-  const activeWeight = Math.max(operating.length, 1);
-  const commonWeights = members.map(m => ({ key: m.memberId, weight: !anyLeft ? 1 : hasLeft(m) ? (chargeable.get(m.memberId)?.size || 0) : activeWeight }));
-  const commonWeightSum = commonWeights.reduce((t, w) => t + w.weight, 0);
-  const commonDistributable = members.length > 0 && commonWeightSum > 0;
-  const commonShares = commonDistributable ? apportion(commonTotal, commonWeights) : new Map<string, number>();
-  const commonUnallocated = commonDistributable ? 0 : commonTotal;
-  if (commonUnallocated > 0) warnings.push(members.length ? 'No eligible members for the Common bill (all have left with no chargeable days): Common bill left unallocated for admin review.' : 'No members this month: Common bill left unallocated for admin review.');
+  const commonShares = members.length ? apportion(commonTotal, members.map(m => ({ key: m.memberId, weight: 1 }))) : new Map<string, number>();
+  const commonUnallocated = members.length ? 0 : commonTotal;
+  if (commonUnallocated > 0) warnings.push('No members this month: Common bill left unallocated for admin review.');
   const shared = allocateSharedSpecials(input.sharedSpecialCosts, input.sharedSpecialOrders, inMonth, new Set(members.map(m => m.memberId)));
   warnings.push(...shared.warnings);
   issues.push(...shared.issues);
