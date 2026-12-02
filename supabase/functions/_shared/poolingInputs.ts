@@ -3,7 +3,7 @@
 // browser client (RLS-scoped admin) and the service-role client in the Edge
 // Function; canteen_id is ALWAYS filtered explicitly so service-role reads stay
 // tenant scoped.
-import { POOLING_ENGINE_VERSION, type PoolingInput, type PoolingMember, type SharedSpecialCost, type SharedSpecialOrder, monthStart, monthEnd, toPaise, istBusinessDate, expenseSplitModeOrDefault, memberSharesOnDate } from './poolingBilling.ts';
+import { POOLING_ENGINE_VERSION, type PoolingInput, type PoolingMember, type SharedSpecialCost, type SharedSpecialOrder, monthStart, monthEnd, toPaise, istBusinessDate, expenseSplitModeOrDefault } from './poolingBilling.ts';
 
 /** Same label rule as utils/memberIdentity.ts historicalMemberName (copied: this file also runs in the Edge Function). */
 const DELETED_MEMBER_PREFIX = 'Deleted Member';
@@ -78,19 +78,17 @@ export async function loadPoolingInput(db: any, src: PoolingSource): Promise<Poo
   const sharedSpecialCosts: SharedSpecialCost[] = (sharedCosts0 as any[]).filter(c => inWin(c.special_date)).map(c => ({
     date: String(c.special_date).slice(0, 10), itemCode: c.item_code, totalPaise: Math.round(Number(c.total_paise) || 0),
   }));
-  const adjustmentsByMember = new Map<string, { date: string; paise: number }[]>();
-  for (const a of adjustments as any[]) { const l = adjustmentsByMember.get(a.employee_id) || []; l.push({ date: String(a.adjustment_date).slice(0, 10), paise: toPaise(a.amount) }); adjustmentsByMember.set(a.employee_id, l); }
-  // Admin-added amounts dated on/after a member's leave date are ignored for that member.
-  const adminAddedFor = (m: Omit<PoolingMember, 'adminAddedPaise'>) => (adjustmentsByMember.get(m.memberId) || []).filter(a => memberSharesOnDate(m, a.date, start)).reduce((s, a) => s + a.paise, 0);
+  const adminAdded = new Map<string, number>();
+  for (const a of adjustments as any[]) adminAdded.set(a.employee_id, (adminAdded.get(a.employee_id) || 0) + toPaise(a.amount));
   const byMember = new Map<string, { from: string; to: string | null }[]>();
   for (const r of periods || []) {
     const list = byMember.get(r.employee_id) || []; list.push({ from: String(r.joined_on).slice(0, 10), to: r.left_on ? String(r.left_on).slice(0, 10) : null }); byMember.set(r.employee_id, list);
   }
   const members: PoolingMember[] = (profiles as any[]).flatMap((p): PoolingMember[] => {
     const ps = byMember.get(p.id);
-    if (ps?.length) return [{ memberId: p.id, periods: ps, adminAddedPaise: adminAddedFor({ memberId: p.id, periods: ps }) }];
+    if (ps?.length) return [{ memberId: p.id, periods: ps, adminAddedPaise: adminAdded.get(p.id) || 0 }];
     if (p.status === 'deleted') return []; // removed before periods were recorded: leave date unknown, not guessed
-    return [{ memberId: p.id, activeFrom: p.created_at ? istBusinessDate(new Date(p.created_at)) : null, activeTo: null, adminAddedPaise: adminAddedFor({ memberId: p.id, activeFrom: null, activeTo: null }) }];
+    return [{ memberId: p.id, activeFrom: p.created_at ? istBusinessDate(new Date(p.created_at)) : null, activeTo: null, adminAddedPaise: adminAdded.get(p.id) || 0 }];
   });
   return {
     year: src.year, month: src.month, messCutMinDays: src.messCutMinDays, messCutMode: src.messCutMode, ...(src.asOf ? { asOf: src.asOf } : {}),

@@ -2526,7 +2526,7 @@ test('Super Admin: "Delete Canteen…" sits next to Archive, shows counts + bloc
   let dlg = host.querySelector('[data-testid="sa-delete-canteen-dialog"]');
   assert.ok(dlg); assert.match(dlg.textContent || '', /Orders2/); assert.match(dlg.textContent || '', /2 deleted/); assert.match(dlg.textContent || '', /Archive this canteen first/);
   assert.equal(dlg.querySelector('input[aria-label="Confirm canteen to delete"]'), null);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, true);
   await click(byText(dlg, 'button', /^Cancel$/)); await tick(2);
   assert.equal(host.querySelector('[data-testid="sa-delete-canteen-dialog"]'), null);
   assert.equal(invokes.length, 0);
@@ -2538,11 +2538,11 @@ test('Super Admin: "Delete Canteen…" sits next to Archive, shows counts + bloc
   assert.equal(dlg.querySelector('[data-testid="sa-delete-blockers"]'), null);
   const input = dlg.querySelector('input[aria-label="Confirm canteen to delete"]');
   assert.ok(input); assert.match(dlg.textContent || '', /Canteen ID AH1/);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, true);
   await type(input, 'AH2'); await tick(1);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, true);
   await type(input, 'ah1'); await tick(1);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, false);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, false);
   await click(host.querySelector('[data-testid="sa-delete-confirm"]')); await tick(8);
   assert.deepEqual(invokes, [{ action: 'delete_canteen', canteen_id: 'can1', confirmation: 'ah1' }]);
   assert.equal(host.querySelector('[data-testid="sa-delete-canteen-dialog"]'), null);
@@ -2566,9 +2566,9 @@ test('Super Admin: a canteen without a Canteen ID is confirmed by typing its exa
   const input = host.querySelector('input[aria-label="Confirm canteen to delete"]');
   assert.match(host.querySelector('[data-testid="sa-delete-canteen-dialog"]').textContent || '', /the canteen name Kochi Canteen/);
   await type(input, 'kochi canteen'); await tick(1);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, true);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, true);
   await type(input, 'Kochi Canteen'); await tick(1);
-  assert.equal(host.querySelector('[data-testid="sa-delete-confirm"]').disabled, false);
+  assert.equal((host.querySelector('[data-testid="sa-delete-confirm"]') as HTMLButtonElement).disabled, false);
   await click(host.querySelector('[data-testid="sa-delete-confirm"]')); await tick(8);
   assert.deepEqual(invokes, [{ action: 'delete_canteen', canteen_id: 'can2', confirmation: 'Kochi Canteen' }]);
 });
