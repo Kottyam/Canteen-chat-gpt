@@ -265,7 +265,7 @@ const EmployeeDashboard: React.FC = () => {
     const pollTimer = window.setInterval(() => {
       setNowTick(new Date());
       void loadWindowAndHolidays();
-    }, 15000);
+    }, 60000);
     const clockTimer = window.setInterval(() => setNowTick(new Date()), 30000);
     return () => {
       window.removeEventListener('focus', onVisible);
@@ -290,7 +290,7 @@ const EmployeeDashboard: React.FC = () => {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 15000);
+    const timer = window.setInterval(() => void load(), 60000);
     return () => {
       alive = false;
       window.clearInterval(timer);
