@@ -120,11 +120,26 @@ export type OrderSpecialSnapshots = Record<string, { member: Record<string, Spec
 export async function loadOrderSpecialSnapshots(orderIds: string[]): Promise<OrderSpecialSnapshots> {
   const ids = [...new Set(orderIds.filter(Boolean))];
   if (!ids.length || !supabaseEnabled || !supabase) return {};
+  // Batched (150 order ids per request, keeps the URL short) and paged (1,000 rows per response).
+  const fetchAll = async (columns: string): Promise<{ data: any[] | null; error: any }> => {
+    const all: any[] = [];
+    for (let i = 0; i < ids.length; i += 150) {
+      const chunk = ids.slice(i, i + 150);
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase!.from('order_items').select(columns).in('order_id', chunk).eq('pooling_special', true).order('order_id', { ascending: true }).order('id', { ascending: true }).range(from, from + 999);
+        if (error) return { data: null, error };
+        const rows = (data || []) as any[];
+        all.push(...rows);
+        if (rows.length < 1000) break;
+      }
+    }
+    return { data: all, error: null };
+  };
   let data: any[] | null = null;
   let error: any = null;
-  ({ data, error } = await supabase.from('order_items').select('order_id,item_code,item_source,pooling_special_unit_paise,pooling_special_pricing_mode').in('order_id', ids).eq('pooling_special', true));
+  ({ data, error } = await fetchAll('order_id,item_code,item_source,pooling_special_unit_paise,pooling_special_pricing_mode'));
   if (error && isMissingSpecialFeature(error) && /pricing_mode/i.test(String(error.message || ''))) {
-    ({ data, error } = await supabase.from('order_items').select('order_id,item_code,item_source,pooling_special_unit_paise').in('order_id', ids).eq('pooling_special', true));
+    ({ data, error } = await fetchAll('order_id,item_code,item_source,pooling_special_unit_paise'));
   }
   if (error) { if (isMissingSpecialFeature(error)) return {}; throw error; }
   const out: OrderSpecialSnapshots = {};

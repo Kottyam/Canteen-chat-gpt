@@ -27,6 +27,21 @@ async function loadSharedCosts(db: any, canteenId: string, start: string, end: s
   return data || [];
 }
 
+/** Month orders in 1,000-row pages (Supabase API caps one response at 1,000 rows), ordered by id for stable paging. */
+async function loadAllOrders(db: any, canteenId: string, start: string, end: string): Promise<any[]> {
+  const all: any[] = [];
+  const base = () => db.from('orders').select('id,employee_id,ordered_for,status,order_items(item_source,item_code,item_name,quantity,pooling_special,pooling_special_unit_paise,pooling_special_pricing_mode)').eq('canteen_id', canteenId).gte('ordered_for', start).lte('ordered_for', end);
+  // Test doubles without order/range support return every row at once; real Supabase clients always support both.
+  const first = base();
+  if (typeof first?.order !== 'function' || typeof first?.range !== 'function') return q(first);
+  for (let from = 0; ; from += 1000) {
+    const rows = await q(base().order('id', { ascending: true }).range(from, from + 999));
+    all.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return all;
+}
+
 function itemIsSharedSpecial(i: any): boolean {
   if (!i?.pooling_special || !(Number(i.quantity) > 0)) return false;
   return String(i.pooling_special_pricing_mode || '') === 'shared';
@@ -38,7 +53,7 @@ export async function loadPoolingInput(db: any, src: PoolingSource): Promise<Poo
   const inWin = (d: any) => { const x = String(d ?? '').slice(0, 10); return x >= start && x <= end; };
   const [expenses0, orders0, profiles, holidays0, holidaySettings, adjustments0, sharedCosts0] = await Promise.all([
     q(db.from('expenses').select('id,expense_date,amount,split_mode').eq('canteen_id', src.canteenId).gte('expense_date', start).lte('expense_date', end)),
-    q(db.from('orders').select('id,employee_id,ordered_for,status,order_items(item_source,item_code,item_name,quantity,pooling_special,pooling_special_unit_paise,pooling_special_pricing_mode)').eq('canteen_id', src.canteenId).gte('ordered_for', start).lte('ordered_for', end)),
+    loadAllOrders(db, src.canteenId, start, end),
     q(db.from('profiles').select('id,full_name,role,status,created_at').eq('canteen_id', src.canteenId).eq('role', 'employee')),
     q(db.from('holiday_dates').select('holiday_date').eq('canteen_id', src.canteenId).gte('holiday_date', start).lte('holiday_date', end)),
     q(db.from('holiday_settings').select('recurring_weekdays').eq('canteen_id', src.canteenId)),
