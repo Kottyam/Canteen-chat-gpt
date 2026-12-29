@@ -79,3 +79,14 @@ test('ID-only canteen admin keeps Data & Maintenance; Staff stays Google-owner o
   assert.match(source, /<DeleteBillHistory\/>\{isOwner&&<><div className="rounded-lg border border-red-200 p-4"><h4 className="font-bold text-red-700">Factory Reset<\/h4>/);
   assert.match(source, /Factory Reset<\/button><\/div><DeleteCanteen\/><\/>\}<\/>\}/);
 });
+
+test('Member QR tab stays selected for owner and admins with members permission, denied otherwise, and keeps default tab unchanged', () => {
+  assert.equal(reconcileTab('qr', ['members'], false, true), 'qr');
+  assert.equal(reconcileTab('qr', [], true, true), 'qr');
+  assert.equal(reconcileTab('qr', ['payments'], false, true), 'payment');
+  // Default tab stays unchanged when payments is also allowed
+  assert.equal(reconcileTab('unknown', ['payments', 'members'], true, true), 'payment');
+  assert.match(source, /\(isOwner\|\|can\('members'\)\)&&<button type="button" onClick=\{\(\)=>setSettingsTab\('qr'\)\}/);
+  assert.match(source, /settingsTab==='qr'&&\(isOwner\|\|can\('members'\)\)&&<MemberQrSettings\/>/);
+  assert.match(source, /if\(isOwner\|\|can\('members'\)\)allowed\.push\('qr'\)/);
+});
