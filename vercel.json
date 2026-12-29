@@ -1,4 +1,10 @@
 {
+  "rewrites": [
+    {
+      "source": "/join/:token",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/GoCanteen.apk",
